@@ -71,8 +71,10 @@ Conséquence : une app mise en atelier **seule** ne peut plus joindre ses
 dépendances — ses appels M2M échouent.
 
 D'où le **montage groupé automatique** : `./hubctl atelier X` monte désormais la
-**bulle** de X — ses dépendances **ET** ses consommateurs, transitivement, lues
-sur disque (`depends.yaml`, racine ou variante `backend/`). Le cycle complet
+**bulle** de X — ses dépendances **ET** ses consommateurs **directs** (contacts
+à 1 saut, sans expansion transitive : sur ce parc, la bulle transitive de l'app
+centrale de l'inventaire monterait la quasi-totalité du parc), lus sur disque
+(`depends.yaml`, racine ou variante `backend/`). Le cycle complet
 (récap et confirmation, garde de capacité, manifeste des groupes
 `APPS/.workshop-groups.json`, fermeture groupée, `--solo` pour l'ancien montage
 mono-app) est documenté dans le skill parc `app-workshop-mover` (§ « Atelier
