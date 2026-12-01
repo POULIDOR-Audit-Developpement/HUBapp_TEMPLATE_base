@@ -1,3 +1,8 @@
+## [2.40.6] - 1 décembre 2026
+
+### ⚡ Doc skill app-dependencies
+- § « Dépendances et atelier » : la bulle d'atelier groupé = **contacts directs** (déps + consommateurs directs, sans expansion transitive) — aligné hubctl 0.28.1.
+
 ## [2.40.5] - 1 décembre 2026
 ### 📝 Skill app-dependencies : « Dépendances et atelier » à jour — isolation AN-2 et montage groupé automatique
 - Documentation seule (`.opencode/skills/app-dependencies/SKILL.md`) : la section
