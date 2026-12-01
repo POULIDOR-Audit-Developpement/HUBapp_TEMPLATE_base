@@ -64,15 +64,24 @@ if result.get("status_code") == 200:
 
 ## Dépendances et atelier
 
-L'atelier (`./hubctl atelier X`, cf. skill `app-workshop-mover`) fait tourner une
-sandbox `-ws` **à côté de la prod, qui reste en place**. Les dépendances déclarées
-ne bougent pas : les appels M2M de l'app testée continuent de résoudre vers les
-instances **prod** des apps cibles (découverte du Hub). Il n'existe pas de mécanisme
-de groupe à « emmener » à l'atelier — si la prod d'une dépendance est down, l'app
-en atelier échouera simplement sur ses appels M2M.
+Depuis l'isolation M2M **AN-2** (10/09/2026), le Hub ne montre à un appelant que
+les apps de **son propre contexte** : un atelier ne voit **que les ateliers** —
+un appel M2M d'une app atelier vers une prod est refusé (403 « Cross-workshop »).
+Conséquence : une app mise en atelier **seule** ne peut plus joindre ses
+dépendances — ses appels M2M échouent.
 
-Pour tester une montée de version d'une dépendance, lancer un atelier séparé pour
-cette dépendance.
+D'où le **montage groupé automatique** : `./hubctl atelier X` monte désormais la
+**bulle** de X — ses dépendances **ET** ses consommateurs, transitivement, lues
+sur disque (`depends.yaml`, racine ou variante `backend/`). Le cycle complet
+(récap et confirmation, garde de capacité, manifeste des groupes
+`APPS/.workshop-groups.json`, fermeture groupée, `--solo` pour l'ancien montage
+mono-app) est documenté dans le skill parc `app-workshop-mover` (§ « Atelier
+groupé »).
+
+Une dépendance **appelée mais non déclarée** dans `depends.yaml` n'est pas dans
+la bulle : son appel échoue en atelier. C'est le **signal voulu** pour compléter
+le YAML — pas pour chercher un contournement réseau. La vue ateliers du Hub
+liste ces deps non montées (`missing_deps`) pour chaque atelier actif.
 
 ## Anti-patterns
 

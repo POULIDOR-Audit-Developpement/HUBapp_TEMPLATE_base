@@ -1,3 +1,16 @@
+## [2.40.5] - 1 décembre 2026
+### 📝 Skill app-dependencies : « Dépendances et atelier » à jour — isolation AN-2 et montage groupé automatique
+- Documentation seule (`.opencode/skills/app-dependencies/SKILL.md`) : la section
+  « Dépendances et atelier » décrivait l'avant-AN-2 (ateliers appelant les prod,
+  « pas de mécanisme de groupe ») — elle documente désormais l'état réel : depuis
+  l'isolation M2M **AN-2**, un atelier ne voit **que les ateliers** (appel M2M
+  atelier → prod refusé 403 « Cross-workshop »), d'où le **montage groupé
+  automatique** de `./hubctl atelier X` (bulle deps + consommateurs lue sur disque,
+  cycle complet dans le skill parc `app-workshop-mover` § « Atelier groupé ») et la
+  doctrine « dépendance appelée mais non déclarée = signal voulu pour compléter le
+  `depends.yaml` » (vue ateliers du Hub : `missing_deps`). Aucune modification
+  fonctionnelle du gabarit.
+
 ## [2.40.4] - 26 novembre 2026
 ### ⚡ sync-env : réconciliation Hub du pré-vol allocate-ports (fin de la plage legacy en fallback seul)
 - `allocate_ports.py` consulte désormais le Hub DÈS QUE `APP_SLUG`/`HUB_HOST` sont présents,
