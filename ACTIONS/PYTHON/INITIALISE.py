@@ -33,7 +33,7 @@ Options (toute autre option est rejetée, jamais ignorée) :
     --profile <fiche.json>   fiche client (mode profil)
     -y, --yes                confirme sans prompt
     --interactive            mode interactif (type, slug, ports, Hub, licence)
-    --force-slug <slug>      impose le slug (mode auto ; ^[a-z][a-z0-9-]*[a-z0-9]$, 3 car. min)
+    --force-slug <slug>      impose le slug (mode auto ; non vide, ^[a-z][a-z0-9-]*[a-z0-9]$, 3 car. min)
     --tool                   application outil au lieu de métier (mode auto uniquement)
     --clean                  supprime le contenu de démonstration (défaut)
     --demo                   conserve le contenu de démonstration
@@ -121,7 +121,8 @@ def get_project_root() -> Path:
 
 
 def validate_slug(slug: str) -> bool:
-    return bool(re.match(r'^[a-z][a-z0-9-]*[a-z0-9]$', slug)) and len(slug) >= 3
+    # fullmatch : `$` matcherait avant un saut de ligne final (« foo\n » accepté).
+    return bool(re.fullmatch(r'[a-z][a-z0-9-]*[a-z0-9]', slug)) and len(slug) >= 3
 
 
 def validate_port(port_str: str) -> bool:
@@ -249,6 +250,8 @@ def parse_cli_options(argv: List[str]) -> dict:
             if index + 1 >= len(argv):
                 raise ValueError("L'option --force-slug attend un slug.")
             _reject_dash_option_value(arg, argv[index + 1], "un slug")
+            if argv[index + 1] == "":
+                raise ValueError("L'option --force-slug attend un slug non vide.")
             filtered_args.append(arg)
             filtered_args.append(argv[index + 1])
             skip_next = True
@@ -545,10 +548,12 @@ def collect_app_info_auto(app_name: str, clean_demo: bool = True, force_slug: st
     """
     print(f"\n{Colors.BOLD}⚡ Mode auto : initialisation de '{app_name}'{Colors.ENDC}\n")
 
-    if force_slug:
+    if force_slug is not None:
+        if not force_slug:
+            raise ValueError("--force-slug attend un slug non vide.")
         if not validate_slug(force_slug):
             raise ValueError(
-                f"Le slug forcé est invalide : {force_slug} "
+                f"Le slug forcé est invalide : {force_slug!r} "
                 f"(^[a-z][a-z0-9-]*[a-z0-9]$, 3 caractères min)"
             )
         app_slug = force_slug
@@ -2706,6 +2711,20 @@ def main():
         print(f"\n{Colors.YELLOW}⚠ Génération des scripts incomplète. Auto-suppression annulée.{Colors.ENDC}")
         return 1
 
+    # Ports connus (--profile, --interactive) : URL directes. Sinon (vide) ils
+    # sont alloués par le Hub au make sync-env — jamais d'URL à port vide.
+    if config['FRONTEND_PORT'].strip() and config['API_PORT'].strip():
+        acces = (
+            f"• Frontend : {Colors.BLUE}http://localhost:{config['FRONTEND_PORT']}{Colors.ENDC}\n"
+            f"     • API :      {Colors.BLUE}http://localhost:{config['API_PORT']}{Colors.ENDC}\n"
+            f"     • Docs :     {Colors.BLUE}http://localhost:{config['API_PORT']}/docs{Colors.ENDC}"
+        )
+    else:
+        acces = (
+            f"• Frontend/API/Docs : ports alloués par le Hub au {Colors.CYAN}make sync-env{Colors.ENDC} "
+            f"(cf. .env : FRONTEND_PORT, API_PORT)"
+        )
+
     print(f"\n{'═' * 60}")
     print(f"""
 {Colors.GREEN}✅ Initialisation terminée avec succès !{Colors.ENDC}
@@ -2719,7 +2738,7 @@ def main():
      {Colors.CYAN}make sync-env && make up{Colors.ENDC}
 
   3. Accéder à l'application :
-     • Frontend/API/Docs : ports alloués par le Hub au {Colors.CYAN}make sync-env{Colors.ENDC} (cf. .env : FRONTEND_PORT, API_PORT)
+     {acces}
 
   4. Voir toutes les actions disponibles : {Colors.CYAN}ls ACTIONS/LINUX/{Colors.ENDC}
 """)

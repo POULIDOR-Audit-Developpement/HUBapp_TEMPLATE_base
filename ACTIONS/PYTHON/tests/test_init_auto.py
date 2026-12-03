@@ -196,6 +196,22 @@ class TestParseCliOptionsStrict:
         with pytest.raises(ValueError, match="attend un slug"):
             parse_cli_options(["--force-slug", "-h"])
 
+    def test_force_slug_empty_value_rejected(self):
+        """`--force-slug ""` : valeur refusée dès le parsing, jamais avalée."""
+        with pytest.raises(ValueError, match="attend un slug non vide"):
+            parse_cli_options(["Mon App", "--force-slug", ""])
+
+
+class TestValidateSlug:
+    @pytest.mark.parametrize("slug", ["foo\n", "foo\r", "foo\r\n", "foo\nbar"])
+    def test_newline_rejected(self, slug):
+        """`$` matche avant un saut de ligne final : `foo\\n` doit être refusé (fullmatch)."""
+        assert INITIALISE.validate_slug(slug) is False
+
+    @pytest.mark.parametrize("slug", ["mon-app", "ab9", "abc", "a-b-9"])
+    def test_valid_slug_accepted(self, slug):
+        assert INITIALISE.validate_slug(slug) is True
+
 
 class TestCollectAppInfoAuto:
     def test_returns_expected_config(self):
@@ -230,8 +246,13 @@ class TestCollectAppInfoAuto:
         config = collect_app_info_auto("AB", force_slug="ab-app")
         assert config["APP_SLUG"] == "ab-app"
 
-    @pytest.mark.parametrize("bad_slug", ["Bad_Slug", "ab", "a_b"])
+    @pytest.mark.parametrize("bad_slug", ["Bad_Slug", "ab", "a_b", "foo\n"])
     def test_auto_force_slug_invalid_rejected(self, bad_slug):
-        """`--force-slug` hors contrat Hub (majuscule/underscore, moins de 3 car.) : refus, jamais avalé."""
+        """`--force-slug` hors contrat Hub (majuscule/underscore, moins de 3 car., saut de ligne) : refus, jamais avalé."""
         with pytest.raises(ValueError, match="Le slug forcé est invalide"):
             collect_app_info_auto("Mon App", force_slug=bad_slug)
+
+    def test_auto_force_slug_empty_rejected(self):
+        """`--force-slug ""` : valeur refusée, jamais avalée (ne retombe pas sur le slug du nom)."""
+        with pytest.raises(ValueError, match="attend un slug non vide"):
+            collect_app_info_auto("Mon App", force_slug="")
