@@ -10,6 +10,7 @@ C'est le filet qui manquait : INITIALISE a pourri silencieusement pendant
 couverture E2E — les tests unitaires ne couvraient que des fonctions isolées.
 """
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -61,19 +62,37 @@ def test_scaffold_auto_clean_exit0(tmp_path):
     # Scripts d'action générés + self-destruct effectué
     assert (tmp / "ACTIONS" / "LINUX" / "START.sh").is_file()
     assert not (tmp / "INITIALISE.py").exists()
-    # Certificat substitué + identité mode auto (kind=tool)
+    # Certificat substitué + identité mode auto (kind=business : certificat business)
     data = yaml.safe_load((tmp / "hub-app.yaml").read_text(encoding="utf-8"))
     assert data["metadata"]["slug"] == "exemple-app"
     assert data["metadata"]["name"] == "Exemple App"
-    assert data["spec"]["type"] == "tool"
+    assert data["spec"]["type"] == "business"
+    # Le gabarit de certification généré attend toujours `business` (chaîne exacte intacte)
+    generated_certif = (tmp / "backend" / "tests" / "test_hub_app_yaml.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'EXPECTED_TYPE = "business"' in generated_certif
+    # Libellés du kind business (LICENSE.md, README.md)
+    assert "Application métier" in (tmp / "LICENSE.md").read_text(encoding="utf-8")
+    assert "Initialisée comme application métier" in (tmp / "README.md").read_text(
+        encoding="utf-8"
+    )
+    # Message final : plus d'URL à port vide (les ports arrivent au make sync-env)
+    assert "make sync-env && make up" in r.stdout
+    assert "ports alloués par le Hub au" in r.stdout
+    assert not re.search(r"http://localhost:(?:\D|$)", r.stdout), "URL à port vide dans le message final"
     # Identité backend tests substituée (conftest APP_SLUG)
     conftest = (tmp / "backend" / "tests" / "conftest.py").read_text(encoding="utf-8")
     assert 'os.environ["APP_SLUG"] = "exemple-app"' in conftest
     # Démo retirée (mode clean) et router sans la route démo
     assert not (tmp / "frontend" / "src" / "components" / "ExampleList.jsx").exists()
     assert not (tmp / "frontend" / "src" / "routes" / "demo").exists()
-    router = (tmp / "frontend" / "src" / "router.js").read_text(encoding="utf-8")
-    assert "DemoFormRoute" not in router and "demo/form" not in router
+    router_src = (tmp / "frontend" / "src" / "router.js").read_text(encoding="utf-8")
+    assert "DemoFormRoute" not in router_src and "demo/form" not in router_src
+    # Régression template ≥ 2.39.1 : l'ancre littérale du tableau ne matchait plus
+    # depuis callbackRoute → demoFormRoute resté référencé (ReferenceError, écran blanc).
+    assert "demoFormRoute" not in router_src
+    assert "callbackRoute" in router_src
     index_jsx = (tmp / "frontend" / "src" / "routes" / "index.jsx").read_text(
         encoding="utf-8"
     )
@@ -90,6 +109,121 @@ def test_scaffold_auto_clean_exit0(tmp_path):
     assert "msw" not in pkg.get("dependencies", {})
     assert "msw" not in pkg.get("devDependencies", {})
     assert "msw" not in pkg
+
+
+def test_scaffold_tool_flag(tmp_path):
+    """`--tool` (opt-in) : certificat `spec.type: tool` + `EXPECTED_TYPE` substitué dans les tests générés."""
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    r = _scaffold(tmp, "--tool")
+    assert r.returncode == 0, f"scaffold KO:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "Fichier non trouvé" not in r.stdout
+    assert "avertissements" not in r.stdout
+    assert not (tmp / "INITIALISE.py").exists()
+    data = yaml.safe_load((tmp / "hub-app.yaml").read_text(encoding="utf-8"))
+    assert data["spec"]["type"] == "tool"
+    generated_certif = (tmp / "backend" / "tests" / "test_hub_app_yaml.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'EXPECTED_TYPE = "tool"' in generated_certif
+    assert 'EXPECTED_TYPE = "business"' not in generated_certif
+
+
+def test_scaffold_rejects_invalid_forced_slug(tmp_path):
+    """`--force-slug` hors contrat Hub : refus sur stdout (exit 1), rien écrit, script conservé."""
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    r = _scaffold(tmp, "--force-slug", "Bad_Slug")
+    assert r.returncode == 1, f"slug invalide avalé:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "Le slug forcé est invalide" in r.stdout
+    assert "avertissements" not in r.stdout
+    assert "✅ Initialisation terminée" not in r.stdout
+    assert "Traceback" not in r.stderr
+    assert not (tmp / ".env").exists()
+    assert (tmp / "INITIALISE.py").is_file()
+    data = yaml.safe_load((tmp / "hub-app.yaml").read_text(encoding="utf-8"))
+    assert data["metadata"]["slug"] == "mon-app"
+
+
+def test_scaffold_rejects_app_name_with_forbidden_character(tmp_path):
+    """Nom avec guillemet double (mode auto) : refus sur stdout, exit 1, rien écrit.
+
+    Sinon le nom est injecté tel quel dans le source Python des tests générés :
+    `make test` en SyntaxError dans l'app obtenue, alors que le scaffold dit « succès ».
+    """
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    r = subprocess.run(
+        [sys.executable, "INITIALISE.py", 'Mon "App"', "--yes"],
+        cwd=tmp, capture_output=True, text=True, timeout=180,
+    )
+    assert r.returncode == 1, f"nom accepté:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "nom de l'application" in r.stdout
+    assert "avertissements" not in r.stdout
+    assert "✅ Initialisation terminée" not in r.stdout
+    assert "Traceback" not in r.stderr
+    assert not (tmp / ".env").exists()
+    assert (tmp / "INITIALISE.py").is_file()
+
+
+# --- Identité identique aux défauts du gabarit (slug mon-app) : substitutions sans effet ---
+
+# Fiche « identique aux défauts » du gabarit : slug, nom, description, Hub et ports
+# de docker-compose/Dockerfile.frontend sont ceux du template → rien à remplacer.
+_DEFAULTS_PROFILE = {
+    "format_version": "1.0",
+    "app": {"slug": "mon-app", "name": "Mon Application",
+            "description": "Template d'application avec authentification Hub"},
+    "client": {"name": "POULIDOR Test"},
+    "license": {"quote_number": "TEST-2026-0001", "quote_date": "2026-12-03"},
+    "hub": {"host": "192.0.2.11", "api_port": 8000, "frontend_port": 80},
+    "ports": {"api": 9045, "frontend": 4250},
+    "options": {"clean_demo": True},
+}
+
+
+def test_scaffold_accepts_template_default_identity(tmp_path):
+    """Slug `mon-app` + nom « Mon Application » (défauts du gabarit, exemple des docs) : exit 0.
+
+    Régression (revue de branche) : substitutions identiques → « Aucun motif trouvé »
+    dans Dockerfile.frontend → avertissements, exit 1, pas d'auto-suppression.
+    """
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    r = subprocess.run(
+        [sys.executable, "INITIALISE.py", "Mon Application", "--yes", "--force-slug", "mon-app"],
+        cwd=tmp, capture_output=True, text=True, timeout=180,
+    )
+    assert r.returncode == 0, f"scaffold KO:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "Aucun motif trouvé" not in r.stdout
+    assert "avertissements" not in r.stdout
+    assert not (tmp / "INITIALISE.py").exists()
+    data = yaml.safe_load((tmp / "hub-app.yaml").read_text(encoding="utf-8"))
+    assert data["metadata"]["slug"] == "mon-app"
+    assert data["metadata"]["name"] == "Mon Application"
+
+
+def test_scaffold_profile_identical_to_template_defaults(tmp_path):
+    """Fiche client identique aux défauts du gabarit : exit 0, certificat slug `mon-app`."""
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    (tmp / "profile.json").write_text(json.dumps(_DEFAULTS_PROFILE), encoding="utf-8")
+    r = subprocess.run(
+        [sys.executable, "INITIALISE.py", "--profile", "profile.json", "--yes"],
+        cwd=tmp, capture_output=True, text=True, timeout=180,
+    )
+    assert r.returncode == 0, f"scaffold KO:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "Aucun motif trouvé" not in r.stdout
+    assert "avertissements" not in r.stdout
+    assert not (tmp / "INITIALISE.py").exists()
+    data = yaml.safe_load((tmp / "hub-app.yaml").read_text(encoding="utf-8"))
+    assert data["metadata"]["slug"] == "mon-app"
+    assert data["metadata"]["name"] == "Mon Application"
 
 
 def test_scaffold_demo_keeps_demo_content(tmp_path):

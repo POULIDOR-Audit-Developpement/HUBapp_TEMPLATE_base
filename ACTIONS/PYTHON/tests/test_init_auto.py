@@ -77,6 +77,16 @@ class TestParseCliOptions:
         assert opts["interactive"] is False
         assert opts["profile_path"] is None
 
+    def test_parse_tool_flag(self):
+        """`--tool` (mode auto) : opt-in pour une application outil, clé `tool` du parsing."""
+        opts = parse_cli_options(["Mon Outil", "--tool"])
+        assert opts["tool"] is True
+        assert opts["app_name"] == "Mon Outil"
+
+    def test_tool_flag_absent_defaults_to_false(self):
+        opts = parse_cli_options(["Mon App"])
+        assert opts["tool"] is False
+
 
 class TestParseCliOptionsStrict:
     """Liste blanche stricte : aucune option inconnue n'est avalée en silence."""
@@ -146,13 +156,24 @@ class TestParseCliOptionsStrict:
         out = capsys.readouterr().out
         assert "--profile" in out
         assert "--force-slug" in out
+        assert "--tool" in out
 
     def test_unknown_option_message_lists_help(self):
         """Le rejet d'une option inconnue énumère les options acceptées, `-h/--help` compris."""
         with pytest.raises(ValueError, match="Option inconnue") as ei:
             parse_cli_options(["Mon App", "--nonsense"])
-        for accepted in ("-h/--help", "--profile", "--force-slug", "--clean", "--demo"):
+        for accepted in ("-h/--help", "--profile", "--force-slug", "--tool", "--clean", "--demo"):
             assert accepted in str(ei.value)
+
+    @pytest.mark.parametrize("argv", [
+        ["--profile", "/tmp/fake.json", "--tool"],  # --profile (fiche client)
+        ["--interactive", "--tool"],                 # --interactive
+        ["--tool"],                                  # sans nom positionnel
+    ], ids=["profile", "interactive", "sans-nom"])
+    def test_tool_rejected_with_profile_or_interactive(self, argv):
+        """`--tool` hors mode auto (profil, interactif, sans nom d'app) : refus explicite, jamais avalé."""
+        with pytest.raises(ValueError, match="n'est utilisable qu'en mode auto"):
+            parse_cli_options(argv)
 
     def test_force_slug_backend_rust_rejected(self):
         """Reproduction reviewer : `--force-slug` ne doit jamais absorber `--backend` comme slug."""
@@ -175,6 +196,22 @@ class TestParseCliOptionsStrict:
         with pytest.raises(ValueError, match="attend un slug"):
             parse_cli_options(["--force-slug", "-h"])
 
+    def test_force_slug_empty_value_rejected(self):
+        """`--force-slug ""` : valeur refusée dès le parsing, jamais avalée."""
+        with pytest.raises(ValueError, match="attend un slug non vide"):
+            parse_cli_options(["Mon App", "--force-slug", ""])
+
+
+class TestValidateSlug:
+    @pytest.mark.parametrize("slug", ["foo\n", "foo\r", "foo\r\n", "foo\nbar"])
+    def test_newline_rejected(self, slug):
+        """`$` matche avant un saut de ligne final : `foo\\n` doit être refusé (fullmatch)."""
+        assert INITIALISE.validate_slug(slug) is False
+
+    @pytest.mark.parametrize("slug", ["mon-app", "ab9", "abc", "a-b-9"])
+    def test_valid_slug_accepted(self, slug):
+        assert INITIALISE.validate_slug(slug) is True
+
 
 class TestCollectAppInfoAuto:
     def test_returns_expected_config(self):
@@ -187,7 +224,14 @@ class TestCollectAppInfoAuto:
         assert config["HUB_API_PORT"] == "8000"
         assert config["HUB_FRONTEND_PORT"] == "80"
         assert config["CLEAN_DEMO"] is True
+        assert config["APP_KIND"] == "business"
+        assert config["APP_KIND_LABEL"] == "Application métier"
+
+    def test_auto_tool_flag_sets_tool_kind(self):
+        """`tool=True` (CLI `--tool`) : application outil, certificat Hub `spec.type: tool`."""
+        config = collect_app_info_auto("Mon Outil", tool=True)
         assert config["APP_KIND"] == "tool"
+        assert config["APP_KIND_LABEL"] == "Application outil"
 
     def test_demo_mode(self):
         config = collect_app_info_auto("Test App", clean_demo=False)
@@ -201,3 +245,39 @@ class TestCollectAppInfoAuto:
         """--force-slug doit fonctionner même si le nom produit un slug invalide (< 3 car)."""
         config = collect_app_info_auto("AB", force_slug="ab-app")
         assert config["APP_SLUG"] == "ab-app"
+
+    @pytest.mark.parametrize("bad_slug", ["Bad_Slug", "ab", "a_b", "foo\n"])
+    def test_auto_force_slug_invalid_rejected(self, bad_slug):
+        """`--force-slug` hors contrat Hub (majuscule/underscore, moins de 3 car., saut de ligne) : refus, jamais avalé."""
+        with pytest.raises(ValueError, match="Le slug forcé est invalide"):
+            collect_app_info_auto("Mon App", force_slug=bad_slug)
+
+    def test_auto_force_slug_empty_rejected(self):
+        """`--force-slug ""` : valeur refusée, jamais avalée (ne retombe pas sur le slug du nom)."""
+        with pytest.raises(ValueError, match="attend un slug non vide"):
+            collect_app_info_auto("Mon App", force_slug="")
+
+
+class TestAppNameForbiddenCharacters:
+    """Le nom du mode auto est injecté tel quel dans des littéraux Python des tests
+    backend générés (update_backend_tests_identity) : un guillemet double, un
+    antislash ou un saut de ligne y mettent l'app en SyntaxError (`make test` KO).
+    """
+
+    @pytest.mark.parametrize("name", ['Mon "App"', "Mon \\ App", "Mon\nApp", "Mon\rApp"])
+    def test_app_name_with_quote_backslash_or_newline_rejected(self, name):
+        with pytest.raises(ValueError, match="nom de l'application"):
+            collect_app_info_auto(name)
+        # Même refus au parsing : erreur sur stdout, exit 1, avant toute écriture.
+        with pytest.raises(ValueError, match="nom de l'application"):
+            parse_cli_options([name])
+
+    @pytest.mark.parametrize("name", ["Gestion : factures", "[Démo] App", "App #1", "L'Atelier d'Élodie"])
+    def test_auto_mode_still_accepts_other_names(self, name):
+        """Seuls ces caractères sont refusés : les noms à risque YAML restent admis (certificat échappé)."""
+        assert collect_app_info_auto(name)["APP_NAME"] == name
+
+    def test_interactive_mode_is_not_affected(self):
+        """`--interactive` (nom positionnel ignoré) : pas de refus au parsing."""
+        opts = parse_cli_options(['Mon "App"', "--interactive"])
+        assert opts["interactive"] is True

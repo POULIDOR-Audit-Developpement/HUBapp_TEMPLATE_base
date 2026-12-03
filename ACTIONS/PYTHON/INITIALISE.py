@@ -18,7 +18,8 @@ Il :
 5. S'auto-supprime (lui-même + ses wrappers `INITIALISE.sh` / `.bat`).
 
 Usage :
-    python ACTIONS/PYTHON/INITIALISE.py "Gestion des Factures"   # Mode auto (défaut)
+    python ACTIONS/PYTHON/INITIALISE.py "Gestion des Factures"   # Mode auto (défaut) : application métier
+    python ACTIONS/PYTHON/INITIALISE.py "Mon Outil" --tool       # Mode auto, application outil (interne)
     python ACTIONS/PYTHON/INITIALISE.py --interactive             # Mode interactif
     python ACTIONS/PYTHON/INITIALISE.py --profile client.json     # Mode profil
     python ACTIONS/PYTHON/INITIALISE.py "Mon App" --demo          # Auto + garder démo
@@ -27,15 +28,20 @@ Usage :
     python ACTIONS/PYTHON/INITIALISE.py -h                        # Affiche cet usage
 
 Options (toute autre option est rejetée, jamais ignorée) :
-    "Nom de l'app"           nom de l'application (mode auto, positionnel)
+    "Nom de l'app"           nom de l'application (mode auto, positionnel ; sans " \\ ni saut de ligne)
     fiche.json               fiche client (positionnel, équivalent à --profile)
     --profile <fiche.json>   fiche client (mode profil)
     -y, --yes                confirme sans prompt
     --interactive            mode interactif (type, slug, ports, Hub, licence)
-    --force-slug <slug>      impose le slug (mode auto)
+    --force-slug <slug>      impose le slug (mode auto ; non vide, ^[a-z][a-z0-9-]*[a-z0-9]$, 3 car. min)
+    --tool                   application outil au lieu de métier (mode auto uniquement)
     --clean                  supprime le contenu de démonstration (défaut)
     --demo                   conserve le contenu de démonstration
     -h, --help               affiche cet usage et sort
+
+Mode auto (zéro question) : type business par défaut. Le certificat hub-app.yaml
+déclare `spec.type: business` (valide pour le Hub) ; `--tool` produit une application
+outil (`spec.type: tool`). Les ports Frontend/API sont alloués par le Hub au `make sync-env`.
 
 Backend Rust : ce script ne génère que des apps Python. Pour un backend Rust,
 utilisez le générateur v2 :
@@ -55,10 +61,12 @@ from typing import Dict, List
 
 
 APP_KIND_CLIENT = "client"
+APP_KIND_BUSINESS = "business"
 APP_KIND_TOOL = "tool"
 APP_KIND_OTHER = "other"
 APP_KIND_LABELS = {
     APP_KIND_CLIENT: "Application client",
+    APP_KIND_BUSINESS: "Application métier",
     APP_KIND_TOOL: "Application outil",
     APP_KIND_OTHER: "Application autre",
 }
@@ -113,7 +121,29 @@ def get_project_root() -> Path:
 
 
 def validate_slug(slug: str) -> bool:
-    return bool(re.match(r'^[a-z][a-z0-9-]*[a-z0-9]$', slug)) and len(slug) >= 3
+    # fullmatch : `$` matcherait avant un saut de ligne final (« foo\n » accepté).
+    return bool(re.fullmatch(r'[a-z][a-z0-9-]*[a-z0-9]', slug)) and len(slug) >= 3
+
+
+# Caractères refusés dans le nom d'app du mode auto : le nom est injecté tel
+# quel dans des littéraux Python des tests générés (update_backend_tests_identity).
+APP_NAME_FORBIDDEN_CHARS = ('"', '\\', '\n', '\r')
+
+
+def validate_app_name(name: str) -> None:
+    """Mode auto : le nom d'app devient identité des tests backend générés.
+
+    Injecté tel quel dans des littéraux Python (update_backend_tests_identity),
+    un guillemet double, un antislash ou un saut de ligne y provoque une
+    SyntaxError (`make test` en échec dans l'app générée). Refusé donc à
+    l'entrée, avant toute écriture. Les modes --profile / --interactive ne
+    sont pas concernés.
+    """
+    if any(char in name for char in APP_NAME_FORBIDDEN_CHARS):
+        raise ValueError(
+            "Le nom de l'application ne doit contenir ni guillemet double, ni antislash, "
+            f"ni saut de ligne (reçu : {name!r})"
+        )
 
 
 def validate_port(port_str: str) -> bool:
@@ -184,7 +214,7 @@ def _reject_unexpected_cli_token(arg: str) -> None:
             f"Option inconnue : {arg}. Options acceptées : "
             "'Nom de l'application' (positionnel), fiche.json (positionnel), "
             "--profile <fiche.json>, -y/--yes, --interactive, --force-slug <slug>, "
-            "--clean, --demo, -h/--help."
+            "--tool, --clean, --demo, -h/--help."
         )
     raise ValueError(
         f"Argument positionnel inattendu : '{arg}'. "
@@ -210,6 +240,7 @@ def parse_cli_options(argv: List[str]) -> dict:
     interactive = False
     app_name = None
     assume_yes = False
+    tool = False
     filtered_args = []
     skip_next = False
 
@@ -233,10 +264,15 @@ def parse_cli_options(argv: List[str]) -> dict:
         if arg == "--interactive":
             interactive = True
             continue
+        if arg == "--tool":
+            tool = True
+            continue
         if arg == "--force-slug":
             if index + 1 >= len(argv):
                 raise ValueError("L'option --force-slug attend un slug.")
             _reject_dash_option_value(arg, argv[index + 1], "un slug")
+            if argv[index + 1] == "":
+                raise ValueError("L'option --force-slug attend un slug non vide.")
             filtered_args.append(arg)
             filtered_args.append(argv[index + 1])
             skip_next = True
@@ -254,12 +290,21 @@ def parse_cli_options(argv: List[str]) -> dict:
             continue
         _reject_unexpected_cli_token(arg)
 
+    # Mode auto : le nom positionnel devient identité du source Python des tests générés.
+    if app_name and not interactive and profile_path is None:
+        validate_app_name(app_name)
+
+    # --tool ne modifie que le mode auto : jamais avalé dans les autres modes.
+    if tool and (interactive or profile_path is not None or app_name is None):
+        raise ValueError("--tool n'est utilisable qu'en mode auto (nom de l'app en argument).")
+
     return {
         "args": filtered_args,
         "profile_path": profile_path,
         "app_name": app_name,
         "interactive": interactive,
         "assume_yes": assume_yes,
+        "tool": tool,
     }
 
 
@@ -427,7 +472,10 @@ def collect_app_info(parsed_options: dict) -> dict:
             if a == '--force-slug' and i + 1 < len(args):
                 force_slug = args[i + 1]
                 break
-        return collect_app_info_auto(app_name, clean_demo=clean_demo, force_slug=force_slug)
+        return collect_app_info_auto(
+            app_name, clean_demo=clean_demo, force_slug=force_slug,
+            tool=parsed_options.get("tool", False),
+        )
 
     # Mode profil (inchangé)
     if profile_path:
@@ -515,19 +563,35 @@ def collect_app_info(parsed_options: dict) -> dict:
     return config
 
 
-def collect_app_info_auto(app_name: str, clean_demo: bool = True, force_slug: str | None = None) -> dict:
-    """Collecte automatique en mode --auto (zéro question)."""
+def collect_app_info_auto(app_name: str, clean_demo: bool = True, force_slug: str | None = None,
+                          tool: bool = False) -> dict:
+    """Collecte automatique en mode --auto (zéro question).
+
+    Type `business` par défaut (certificat Hub `spec.type: business`) ; `tool=True`
+    (CLI `--tool`) produit une application outil. Un slug forcé hors contrat Hub
+    est refusé, jamais avalé, de même qu'un nom portant un guillemet double, un
+    antislash ou un saut de ligne (validate_app_name).
+    """
+    validate_app_name(app_name)
     print(f"\n{Colors.BOLD}⚡ Mode auto : initialisation de '{app_name}'{Colors.ENDC}\n")
 
-    if force_slug:
+    if force_slug is not None:
+        if not force_slug:
+            raise ValueError("--force-slug attend un slug non vide.")
+        if not validate_slug(force_slug):
+            raise ValueError(
+                f"Le slug forcé est invalide : {force_slug!r} "
+                f"(^[a-z][a-z0-9-]*[a-z0-9]$, 3 caractères min)"
+            )
         app_slug = force_slug
     else:
         app_slug = slugify(app_name)
+    app_kind = APP_KIND_TOOL if tool else APP_KIND_BUSINESS
     hub_host = detect_host_ip()
 
     config = {
-        'APP_KIND': APP_KIND_TOOL,
-        'APP_KIND_LABEL': APP_KIND_LABELS[APP_KIND_TOOL],
+        'APP_KIND': app_kind,
+        'APP_KIND_LABEL': APP_KIND_LABELS[app_kind],
         'APP_PROFILE_PATH': '',
         "APP_SLUG": app_slug,
         "APP_NAME": app_name,
@@ -580,20 +644,36 @@ def confirm_settings(config: dict, assume_yes: bool = False) -> bool:
 
 
 def update_file(filepath: Path, replacements: list, description: str) -> bool:
+    """Substitue les valeurs par défaut du gabarit ; tout-ou-rien (rien écrit si un motif manque).
+
+    Un motif introuvable est toléré si le contenu contient déjà la valeur
+    cible (substitution déjà effective — identité identique aux défauts du
+    gabarit, ex. slug mon-app : ancienne == nouvelle valeur). Sinon c'est un
+    motif réellement absent : erreur, sans rien écrire.
+    """
     try:
         if not filepath.exists():
             print(f"  {Colors.YELLOW}⚠ Fichier non trouvé: {filepath.name}{Colors.ENDC}")
             return False
         content = filepath.read_text(encoding='utf-8')
         original_content = content
+        missing = None
         for old, new in replacements:
-            content = content.replace(old, new)
-        if content != original_content:
+            if old in content:
+                content = content.replace(old, new)
+            elif new not in content:
+                missing = old
+                break
+        if missing is not None:
+            print(f"  {Colors.RED}❌ Aucun motif trouvé dans {filepath.name} — rebranding/migration raté{Colors.ENDC}")
+            print(f"  {Colors.RED}   motif absent : {missing!r}{Colors.ENDC}")
+            return False
+        changed = content != original_content
+        if changed:
             filepath.write_text(content, encoding='utf-8')
-            print(f"  {Colors.GREEN}✓ {description}: {filepath.name}{Colors.ENDC}")
-            return True
-        print(f"  {Colors.RED}❌ Aucun motif trouvé dans {filepath.name} — rebranding/migration raté{Colors.ENDC}")
-        return False
+        note = "" if changed else " (déjà aux valeurs cibles)"
+        print(f"  {Colors.GREEN}✓ {description}: {filepath.name}{note}{Colors.ENDC}")
+        return True
     except Exception as e:
         print(f"  {Colors.RED}✗ Erreur {filepath.name}: {e}{Colors.ENDC}")
         return False
@@ -701,13 +781,17 @@ def update_hub_app_manifest(root: Path, config: dict) -> bool:
     GitHub » du Hub, schéma hub.poulidor/v1). Même mécanique que les autres
     fichiers : remplacement des valeurs par défaut du template. Les apps de
     type « tool » déclarent spec.type: tool ; les autres gardent business.
+
+    name/description sont écrits en double quotes (json.dumps, parité avec le
+    générateur v2) : un nom comme « Gestion : factures », « [Démo] App » ou
+    « App #1 » donnerait sinon un YAML invalide ou tronqué, avec exit 0.
     """
     filepath = root / 'hub-app.yaml'
     replacements = [
-        ('name: Mon Application', f'name: {config["APP_NAME"]}'),
+        ('name: Mon Application', f'name: {json.dumps(config["APP_NAME"], ensure_ascii=False)}'),
         ('slug: mon-app', f'slug: {config["APP_SLUG"]}'),
         ("description: Template d'application avec authentification Hub",
-         f"description: {config['APP_DESCRIPTION']}"),
+         f"description: {json.dumps(config['APP_DESCRIPTION'], ensure_ascii=False)}"),
     ]
     if config.get('APP_KIND') == APP_KIND_TOOL:
         replacements.append(('type: business', 'type: tool'))
@@ -1284,10 +1368,66 @@ def _clean_frontend_msw_deps(root: Path) -> bool:
     return success
 
 
+# `demoFormRoute` dans la liste des enfants de rootRoute.addChildren(...) :
+# seul dans le tableau (→ []) ; seul sur sa ligne (→ ligne retirée) ; sinon
+# en tête ou au milieu (suivi de sa virgule), en queue (précédé de sa virgule).
+# Aucune ancre sur les autres routes du tableau.
+_DEMO_CHILD_ALONE = re.compile(r"\[\s*\bdemoFormRoute\b\s*\]")
+_DEMO_CHILD_LINE = re.compile(r"^[ \t]*\bdemoFormRoute\b[ \t]*,?[ \t]*\n", re.MULTILINE)
+_DEMO_CHILD_LEADING = re.compile(r"\bdemoFormRoute\b\s*,\s*")
+_DEMO_CHILD_TRAILING = re.compile(r",\s*\bdemoFormRoute\b")
+# Résidus qui font échouer le nettoyage de router.js (jamais silencieux).
+_DEMO_ROUTE_RESIDUES = ("demoFormRoute", "DemoFormRoute", "routes/demo")
+
+
+def _strip_demo_route_from_children(content: str) -> str:
+    """Retire `demoFormRoute` des enfants de `rootRoute.addChildren(…)`.
+
+    Le bloc va de la parenthèse ouvrante de l'appel à sa parenthèse fermante
+    (appariée : un `.filter(Boolean)` imbriqué est traversé). Ordre et mise en
+    page libres ; un tableau réduit au seul `demoFormRoute` devient `[]`.
+    """
+    anchor = "rootRoute.addChildren("
+    start = content.find(anchor)
+    if start == -1:
+        return content
+    start += len(anchor) - 1  # index de la parenthèse ouvrante de l'appel
+    depth = 0
+    end = -1
+    for index in range(start, len(content)):
+        if content[index] == '(':
+            depth += 1
+        elif content[index] == ')':
+            depth -= 1
+            if depth == 0:
+                end = index
+                break
+    if end == -1:
+        return content
+    block = _DEMO_CHILD_ALONE.sub("[]", content[start:end + 1])
+    block = _DEMO_CHILD_LINE.sub("", block)
+    block = _DEMO_CHILD_LEADING.sub("", block)
+    block = _DEMO_CHILD_TRAILING.sub("", block)
+    return content[:start] + block + content[end + 1:]
+
+
 def _clean_frontend_demo_route(root: Path) -> bool:
     """--clean : retire la route de démonstration /demo/form (fichier +
     câblage router.js). Le gabarit la garde derrière import.meta.env.DEV ;
-    une vraie app ne l'expose pas. Tolérant : cibles absentes → no-op."""
+    une vraie app ne l'expose pas.
+
+    router.js : l'import et le bloc `const demoFormRoute…` sont retirés sur
+    leurs motifs du gabarit, puis `demoFormRoute` est sorti du tableau des
+    enfants de `rootRoute.addChildren(` par regex
+    (_strip_demo_route_from_children) — aucune ancre littérale sur le contenu
+    du tableau, où vivent d'autres routes (callbackRoute…).
+
+    Jamais silencieux : un résidu (`demoFormRoute`, `DemoFormRoute`,
+    `routes/demo`) après traitement est un échec explicite (✗, return False)
+    → INITIALISE termine « avec des avertissements », exit 1, sans
+    auto-suppression. Un résidu laissé en place livre une app qui démarre sur
+    écran blanc (ReferenceError au boot du routeur). Cibles absentes → no-op.
+    """
     success = True
     demo_file = root / 'frontend' / 'src' / 'routes' / 'demo' / 'form.jsx'
     if demo_file.exists():
@@ -1324,11 +1464,14 @@ const demoFormRoute = import.meta.env.DEV
   : null
 
 """, '')
-            content = content.replace(
-                '[indexRoute, demoFormRoute, notFoundRoute].filter(Boolean)',
-                '[indexRoute, notFoundRoute]')
+            content = _strip_demo_route_from_children(content)
+            residues = [marker for marker in _DEMO_ROUTE_RESIDUES if marker in content]
             if content != original:
                 router_path.write_text(content, encoding='utf-8')
+            if residues:
+                print(f"    {Colors.RED}✗ router.js : résidu de route de démo ({', '.join(residues)}){Colors.ENDC}")
+                success = False
+            elif content != original:
                 print(f"    {Colors.GREEN}✓ router.js : route de démo retirée{Colors.ENDC}")
         except Exception as e:
             print(f"    {Colors.RED}✗ Erreur router.js: {e}{Colors.ENDC}")
@@ -1453,6 +1596,7 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 def create_readme(root: Path, config: dict) -> bool:
     mode_summary = {
+        APP_KIND_BUSINESS: "Initialisée comme application métier (type `business` du certificat Hub).",
         APP_KIND_CLIENT: "Initialisée pour un client final, avec prise en charge d'une fiche client JSON ou d'une saisie assistée.",
         APP_KIND_TOOL: "Initialisée comme outil interne avec configuration guidée.",
         APP_KIND_OTHER: "Initialisée en mode libre avec saisie manuelle complète.",
@@ -2540,7 +2684,11 @@ def main():
         print(f"{Colors.RED}✗ Erreur: docker-compose.yml introuvable depuis {root}{Colors.ENDC}")
         sys.exit(1)
 
-    config = collect_app_info(parsed_options)
+    try:
+        config = collect_app_info(parsed_options)
+    except ValueError as exc:
+        print(f"{Colors.RED}✗ {exc}{Colors.ENDC}")
+        return 1
 
     clean_mode = config.get('CLEAN_DEMO', clean_mode)
 
@@ -2590,6 +2738,20 @@ def main():
         print(f"\n{Colors.YELLOW}⚠ Génération des scripts incomplète. Auto-suppression annulée.{Colors.ENDC}")
         return 1
 
+    # Ports connus (--profile, --interactive) : URL directes. Sinon (vide) ils
+    # sont alloués par le Hub au make sync-env — jamais d'URL à port vide.
+    if config['FRONTEND_PORT'].strip() and config['API_PORT'].strip():
+        acces = (
+            f"• Frontend : {Colors.BLUE}http://localhost:{config['FRONTEND_PORT']}{Colors.ENDC}\n"
+            f"     • API :      {Colors.BLUE}http://localhost:{config['API_PORT']}{Colors.ENDC}\n"
+            f"     • Docs :     {Colors.BLUE}http://localhost:{config['API_PORT']}/docs{Colors.ENDC}"
+        )
+    else:
+        acces = (
+            f"• Frontend/API/Docs : ports alloués par le Hub au {Colors.CYAN}make sync-env{Colors.ENDC} "
+            f"(cf. .env : FRONTEND_PORT, API_PORT)"
+        )
+
     print(f"\n{'═' * 60}")
     print(f"""
 {Colors.GREEN}✅ Initialisation terminée avec succès !{Colors.ENDC}
@@ -2600,13 +2762,10 @@ def main():
      {Colors.CYAN}cat .env{Colors.ENDC}
 
   2. Démarrer l'application :
-     {Colors.CYAN}bash ACTIONS/LINUX/START.sh{Colors.ENDC}    (Linux/macOS)
-     {Colors.CYAN}ACTIONS\\WINDOWS\\START.bat{Colors.ENDC}     (Windows)
+     {Colors.CYAN}make sync-env && make up{Colors.ENDC}
 
   3. Accéder à l'application :
-     • Frontend : {Colors.BLUE}http://localhost:{config['FRONTEND_PORT']}{Colors.ENDC}
-     • API :      {Colors.BLUE}http://localhost:{config['API_PORT']}{Colors.ENDC}
-     • Docs :     {Colors.BLUE}http://localhost:{config['API_PORT']}/docs{Colors.ENDC}
+     {acces}
 
   4. Voir toutes les actions disponibles : {Colors.CYAN}ls ACTIONS/LINUX/{Colors.ENDC}
 """)

@@ -7,9 +7,16 @@
 Lanceur racine pour l'initialisation du template HUB.
 
 Utilisation :
+    python INITIALISE.py "Nom de l'app"                  # Mode auto (défaut) : application métier
+    python INITIALISE.py "Mon Outil" --tool              # Mode auto : application outil (opt-in)
     python INITIALISE.py
     python INITIALISE.py --profile docs/client-profile.example.json
     python INITIALISE.py client.json
+
+Mode auto (nom de l'app en argument, zéro question) : type business par
+défaut — le certificat hub-app.yaml déclare `spec.type: business` ; `--tool`
+produit une application outil (`spec.type: tool`).
+Toutes les options : python INITIALISE.py -h
 """
 import os
 import sys
