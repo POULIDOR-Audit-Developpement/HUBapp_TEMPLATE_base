@@ -10,7 +10,9 @@ celui de HUBCSS, sans erreur visible. Ces tests verrouillent :
 
 - chaque asset runtime vendored = manifest (sha256 + taille) ;
 - frontend/index.html référence le DS vendored (exactement 3 liens) ;
-- la version vendored = celle de HUBCSS/manifest.json (sinon vendor périmé).
+- la version vendored = celle de HUBCSS/manifest.json (sinon vendor périmé)
+  — template seul : sauté dans une app générée (INITIALISE.py auto-détruit),
+  sinon toutes les apps rougissent dès que HUBCSS du parc passe devant.
 
 Seuls les assets runtime sont vendored (cf. scripts/update_design_system.py) :
 react/ et python/ sont des bibliothèques optionnelles, jamais copiées.
@@ -19,6 +21,8 @@ Repo-only : dans l'image api, frontend/ n'est pas copié → skip propre.
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,6 +33,8 @@ REPO = _HERE.parents[1]
 DS_DIR = REPO / "frontend" / "public" / "design-system" / "current"
 INDEX_HTML = REPO / "frontend" / "index.html"
 MANIFEST_NAME = "manifest.json"
+# Marqueur d'auto-suppression du scaffold : absent dans une app générée.
+INITIALISE_PY = REPO / "ACTIONS" / "PYTHON" / "INITIALISE.py"
 
 if not (DS_DIR / MANIFEST_NAME).is_file() or not INDEX_HTML.is_file():
     pytest.skip("DS vendored / frontend/index.html absents de l'image api — test repo-only",
@@ -89,6 +95,12 @@ def _hubcss_manifest() -> Path | None:
     return None
 
 
+_TEMPLATE_ONLY_REASON = (
+    "app générée (INITIALISE.py auto-détruit) : comparaison à HUBCSS du parc réservée au template"
+)
+
+
+@pytest.mark.skipif(not INITIALISE_PY.is_file(), reason=_TEMPLATE_ONLY_REASON)
 def test_vendored_version_tracks_hubcss():
     """La version du manifest vendored = celle de HUBCSS/manifest.json (sinon le vendor est périmé)."""
     hubcss = _hubcss_manifest()
@@ -99,4 +111,86 @@ def test_vendored_version_tracks_hubcss():
     assert vendored_version == hub_version, (
         f"DS vendored {vendored_version} ≠ HUBCSS {hub_version} : relancer "
         f"python3 scripts/update_design_system.py --from <HUBCSS du parc>"
+    )
+
+
+# --- Le test de version ne concerne que le template lui-même -----------------
+#
+# backend/tests/*.py est emporté dans chaque app générée, et `make test` tourne
+# sur l'hôte : dès que HUBCSS du parc passe devant (nouvelle version), le test
+# de version rougirait dans toutes les apps alors que leur DS vendored est
+# intègre. Dans une app générée, INITIALISE.py s'est auto-détruit : c'est le
+# marqueur qui réserve ce test au template. Les tests sha256 et index.html
+# restent actifs partout.
+
+def _fake_parc(tmp_path: Path, *, generated_app: bool) -> Path:
+    """Parc miniature : un HUBCSS en avance sur le DS vendored + une app au DS intègre.
+
+    L'app reçoit une copie de ce fichier de test et du script de vendor ;
+    `generated_app=True` → sans ACTIONS/PYTHON/INITIALISE.py (auto-détruit).
+    """
+    parc = tmp_path / "parc"
+    hubcss = parc / "HUBCSS"
+    hubcss.mkdir(parents=True)
+    (hubcss / MANIFEST_NAME).write_text(
+        json.dumps({"version": "0.0.0-parc-en-avance", "files": []}), encoding="utf-8")
+    app = parc / "APP" / "demo"
+    ds = app / "frontend" / "public" / "design-system" / "current"
+    ds.mkdir(parents=True)
+    css = b":root{--hub-x:1}\n"
+    (ds / "global.css").write_bytes(css)
+    (ds / MANIFEST_NAME).write_text(
+        json.dumps({"version": "0.3.8-vendored-integre", "generated_at": "1970-01-01T00:00:00.000Z",
+                    "files": [{"path": "global.css", "size": len(css),
+                               "sha256": hashlib.sha256(css).hexdigest()}]}),
+        encoding="utf-8")
+    (app / "frontend" / "index.html").write_text(
+        "".join(f'<link rel="stylesheet" href="/design-system/current/{name}">\n'
+                for name in ("global.css", "fonts.css", "bootstrap-icons/bootstrap-icons.css")),
+        encoding="utf-8")
+    (app / "scripts").mkdir()
+    shutil.copy(REPO / "scripts" / "update_design_system.py",
+                app / "scripts" / "update_design_system.py")
+    tests = app / "backend" / "tests"
+    tests.mkdir(parents=True)
+    shutil.copy(Path(__file__), tests / Path(__file__).name)
+    if not generated_app:
+        (app / "ACTIONS" / "PYTHON").mkdir(parents=True)
+        (app / "ACTIONS" / "PYTHON" / "INITIALISE.py").write_text("# template\n", encoding="utf-8")
+    return app
+
+
+def _run_vendored_tests(app: Path) -> dict[str, str]:
+    """Lance réellement pytest sur la copie du fichier (les 3 tests DS seulement) → {test: statut}."""
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", "-v", "--tb=no", "-p", "no:cacheprovider",
+         "-k", "manifest_matches_files or index_html_links_design_system or version_tracks_hubcss",
+         str(app / "backend" / "tests" / Path(__file__).name)],
+        cwd=app, capture_output=True, text=True, timeout=120,
+    )
+    statuses = dict(re.findall(r"::(test_\w+) (PASSED|FAILED|SKIPPED|ERROR)\b", proc.stdout))
+    assert len(statuses) == 3, f"les 3 tests DS n'ont pas tous été collectés/exécutés :\n{proc.stdout[-1500:]}"
+    return statuses
+
+
+@pytest.mark.skipif(not INITIALISE_PY.is_file(), reason=_TEMPLATE_ONLY_REASON)
+def test_version_check_is_template_only(tmp_path):
+    """Le test de version s'exécute dans le template (HUBCSS en avance → FAILED) et est
+    sauté dans une app générée (INITIALISE.py auto-détruit) ; sha256 et index.html
+    restent exécutés et verts dans les deux cas."""
+    # App générée : sans ACTIONS/PYTHON/INITIALISE.py
+    statuses = _run_vendored_tests(_fake_parc(tmp_path, generated_app=True))
+    assert statuses["test_vendored_manifest_matches_files"] == "PASSED"
+    assert statuses["test_index_html_links_design_system"] == "PASSED"
+    assert statuses["test_vendored_version_tracks_hubcss"] == "SKIPPED", (
+        "app générée : le test de version doit être sauté (sinon toutes les apps "
+        "rougissent dès que HUBCSS du parc passe devant)"
+    )
+
+    # Template : INITIALISE.py présent → test exécuté, et ici rouge (HUBCSS en avance)
+    statuses = _run_vendored_tests(_fake_parc(tmp_path / "template", generated_app=False))
+    assert statuses["test_vendored_manifest_matches_files"] == "PASSED"
+    assert statuses["test_index_html_links_design_system"] == "PASSED"
+    assert statuses["test_vendored_version_tracks_hubcss"] == "FAILED", (
+        "template : le test de version doit être exécuté"
     )
