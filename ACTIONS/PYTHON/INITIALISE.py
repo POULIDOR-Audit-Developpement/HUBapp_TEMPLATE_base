@@ -24,6 +24,22 @@ Usage :
     python ACTIONS/PYTHON/INITIALISE.py "Mon App" --demo          # Auto + garder démo
     python ACTIONS/PYTHON/INITIALISE.py --profile client.json --yes  # Non-interactif
                                                                   # (confirme sans prompt)
+    python ACTIONS/PYTHON/INITIALISE.py -h                        # Affiche cet usage
+
+Options (toute autre option est rejetée, jamais ignorée) :
+    "Nom de l'app"           nom de l'application (mode auto, positionnel)
+    fiche.json               fiche client (positionnel, équivalent à --profile)
+    --profile <fiche.json>   fiche client (mode profil)
+    -y, --yes                confirme sans prompt
+    --interactive            mode interactif (type, slug, ports, Hub, licence)
+    --force-slug <slug>      impose le slug (mode auto)
+    --clean                  supprime le contenu de démonstration (défaut)
+    --demo                   conserve le contenu de démonstration
+    -h, --help               affiche cet usage et sort
+
+Backend Rust : ce script ne génère que des apps Python. Pour un backend Rust,
+utilisez le générateur v2 :
+    bash scripts/create_app.sh <slug> --backend rust              (HUBsocle/INITIALISE.py)
 
 Compatible Linux / Windows / macOS.
 """
@@ -146,6 +162,49 @@ def slugify(name: str) -> str:
     return slug
 
 
+# Options transmises à main()/collect_app_info (liste blanche stricte : tout
+# autre token est rejeté, jamais avalé en silence).
+FORWARDED_FLAGS = ("--clean", "--demo")
+# Sélecteurs de service du générateur v2 (HUBsocle/INITIALISE.py) : non gérés
+# ici, orientés vers ce générateur plutôt qu'ignorés.
+SERVICE_SELECTOR_FLAGS = ("--backend", "--be", "-be", "--api", "--frontend", "--fe", "-fe")
+
+
+def _reject_unexpected_cli_token(arg: str) -> None:
+    """Lève ValueError pour tout argument hors liste blanche (option ou positionnel surnuméraire)."""
+    name = arg.split("=", 1)[0]
+    if name in SERVICE_SELECTOR_FLAGS:
+        raise ValueError(
+            f"Option '{name}' non gérée par le INITIALISE du template Python (backend Python seul). "
+            f"Pour un backend Rust, utilisez le générateur v2 : "
+            f"bash scripts/create_app.sh <slug> --backend rust (HUBsocle/INITIALISE.py)."
+        )
+    if name.startswith("-"):
+        raise ValueError(
+            f"Option inconnue : {arg}. Options acceptées : "
+            "'Nom de l'application' (positionnel), fiche.json (positionnel), "
+            "--profile <fiche.json>, -y/--yes, --interactive, --force-slug <slug>, "
+            "--clean, --demo, -h/--help."
+        )
+    raise ValueError(
+        f"Argument positionnel inattendu : '{arg}'. "
+        f"Un seul nom d'application (ou une fiche .json) est attendu."
+    )
+
+
+def _reject_dash_option_value(option: str, value: str, expected: str) -> None:
+    """La valeur d'une option commençant par '-' est une option, jamais une valeur.
+
+    Sinon `--force-slug --backend rust` absorbe `--backend` comme slug et livre
+    une app nommée « rust » (anti-objectif P0-3).
+    """
+    if not value.startswith("-"):
+        return
+    if value.split("=", 1)[0] in SERVICE_SELECTOR_FLAGS:
+        _reject_unexpected_cli_token(value)
+    raise ValueError(f"L'option {option} attend {expected} (valeur inattendue : {value}).")
+
+
 def parse_cli_options(argv: List[str]) -> dict:
     profile_path = None
     interactive = False
@@ -158,9 +217,13 @@ def parse_cli_options(argv: List[str]) -> dict:
         if skip_next:
             skip_next = False
             continue
+        if arg in ("-h", "--help"):
+            print(__doc__)
+            sys.exit(0)
         if arg == "--profile":
             if index + 1 >= len(argv):
                 raise ValueError("L'option --profile attend un chemin de fichier JSON.")
+            _reject_dash_option_value(arg, argv[index + 1], "un chemin de fichier JSON")
             profile_path = Path(argv[index + 1]).expanduser().resolve()
             skip_next = True
             continue
@@ -173,6 +236,7 @@ def parse_cli_options(argv: List[str]) -> dict:
         if arg == "--force-slug":
             if index + 1 >= len(argv):
                 raise ValueError("L'option --force-slug attend un slug.")
+            _reject_dash_option_value(arg, argv[index + 1], "un slug")
             filtered_args.append(arg)
             filtered_args.append(argv[index + 1])
             skip_next = True
@@ -185,7 +249,10 @@ def parse_cli_options(argv: List[str]) -> dict:
         if not arg.startswith('-') and app_name is None and profile_path is None:
             app_name = arg
             continue
-        filtered_args.append(arg)
+        if arg in FORWARDED_FLAGS:
+            filtered_args.append(arg)
+            continue
+        _reject_unexpected_cli_token(arg)
 
     return {
         "args": filtered_args,
