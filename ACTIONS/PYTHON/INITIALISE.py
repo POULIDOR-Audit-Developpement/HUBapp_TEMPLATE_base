@@ -1316,10 +1316,66 @@ def _clean_frontend_msw_deps(root: Path) -> bool:
     return success
 
 
+# `demoFormRoute` dans la liste des enfants de rootRoute.addChildren(...) :
+# seul dans le tableau (→ []) ; seul sur sa ligne (→ ligne retirée) ; sinon
+# en tête ou au milieu (suivi de sa virgule), en queue (précédé de sa virgule).
+# Aucune ancre sur les autres routes du tableau.
+_DEMO_CHILD_ALONE = re.compile(r"\[\s*\bdemoFormRoute\b\s*\]")
+_DEMO_CHILD_LINE = re.compile(r"^[ \t]*\bdemoFormRoute\b[ \t]*,?[ \t]*\n", re.MULTILINE)
+_DEMO_CHILD_LEADING = re.compile(r"\bdemoFormRoute\b\s*,\s*")
+_DEMO_CHILD_TRAILING = re.compile(r",\s*\bdemoFormRoute\b")
+# Résidus qui font échouer le nettoyage de router.js (jamais silencieux).
+_DEMO_ROUTE_RESIDUES = ("demoFormRoute", "DemoFormRoute", "routes/demo")
+
+
+def _strip_demo_route_from_children(content: str) -> str:
+    """Retire `demoFormRoute` des enfants de `rootRoute.addChildren(…)`.
+
+    Le bloc va de la parenthèse ouvrante de l'appel à sa parenthèse fermante
+    (appariée : un `.filter(Boolean)` imbriqué est traversé). Ordre et mise en
+    page libres ; un tableau réduit au seul `demoFormRoute` devient `[]`.
+    """
+    anchor = "rootRoute.addChildren("
+    start = content.find(anchor)
+    if start == -1:
+        return content
+    start += len(anchor) - 1  # index de la parenthèse ouvrante de l'appel
+    depth = 0
+    end = -1
+    for index in range(start, len(content)):
+        if content[index] == '(':
+            depth += 1
+        elif content[index] == ')':
+            depth -= 1
+            if depth == 0:
+                end = index
+                break
+    if end == -1:
+        return content
+    block = _DEMO_CHILD_ALONE.sub("[]", content[start:end + 1])
+    block = _DEMO_CHILD_LINE.sub("", block)
+    block = _DEMO_CHILD_LEADING.sub("", block)
+    block = _DEMO_CHILD_TRAILING.sub("", block)
+    return content[:start] + block + content[end + 1:]
+
+
 def _clean_frontend_demo_route(root: Path) -> bool:
     """--clean : retire la route de démonstration /demo/form (fichier +
     câblage router.js). Le gabarit la garde derrière import.meta.env.DEV ;
-    une vraie app ne l'expose pas. Tolérant : cibles absentes → no-op."""
+    une vraie app ne l'expose pas.
+
+    router.js : l'import et le bloc `const demoFormRoute…` sont retirés sur
+    leurs motifs du gabarit, puis `demoFormRoute` est sorti du tableau des
+    enfants de `rootRoute.addChildren(` par regex
+    (_strip_demo_route_from_children) — aucune ancre littérale sur le contenu
+    du tableau, où vivent d'autres routes (callbackRoute…).
+
+    Jamais silencieux : un résidu (`demoFormRoute`, `DemoFormRoute`,
+    `routes/demo`) après traitement est un échec explicite (✗, return False)
+    → INITIALISE termine « avec des avertissements », exit 1, sans
+    auto-suppression. Un résidu laissé en place livre une app qui démarre sur
+    écran blanc (ReferenceError au boot du routeur). Cibles absentes → no-op.
+    """
     success = True
     demo_file = root / 'frontend' / 'src' / 'routes' / 'demo' / 'form.jsx'
     if demo_file.exists():
@@ -1356,11 +1412,14 @@ const demoFormRoute = import.meta.env.DEV
   : null
 
 """, '')
-            content = content.replace(
-                '[indexRoute, demoFormRoute, notFoundRoute].filter(Boolean)',
-                '[indexRoute, notFoundRoute]')
+            content = _strip_demo_route_from_children(content)
+            residues = [marker for marker in _DEMO_ROUTE_RESIDUES if marker in content]
             if content != original:
                 router_path.write_text(content, encoding='utf-8')
+            if residues:
+                print(f"    {Colors.RED}✗ router.js : résidu de route de démo ({', '.join(residues)}){Colors.ENDC}")
+                success = False
+            elif content != original:
                 print(f"    {Colors.GREEN}✓ router.js : route de démo retirée{Colors.ENDC}")
         except Exception as e:
             print(f"    {Colors.RED}✗ Erreur router.js: {e}{Colors.ENDC}")

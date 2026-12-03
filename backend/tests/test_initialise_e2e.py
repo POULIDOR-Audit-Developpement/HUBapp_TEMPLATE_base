@@ -87,8 +87,12 @@ def test_scaffold_auto_clean_exit0(tmp_path):
     # Démo retirée (mode clean) et router sans la route démo
     assert not (tmp / "frontend" / "src" / "components" / "ExampleList.jsx").exists()
     assert not (tmp / "frontend" / "src" / "routes" / "demo").exists()
-    router = (tmp / "frontend" / "src" / "router.js").read_text(encoding="utf-8")
-    assert "DemoFormRoute" not in router and "demo/form" not in router
+    router_src = (tmp / "frontend" / "src" / "router.js").read_text(encoding="utf-8")
+    assert "DemoFormRoute" not in router_src and "demo/form" not in router_src
+    # Régression template ≥ 2.39.1 : l'ancre littérale du tableau ne matchait plus
+    # depuis callbackRoute → demoFormRoute resté référencé (ReferenceError, écran blanc).
+    assert "demoFormRoute" not in router_src
+    assert "callbackRoute" in router_src
     index_jsx = (tmp / "frontend" / "src" / "routes" / "index.jsx").read_text(
         encoding="utf-8"
     )
