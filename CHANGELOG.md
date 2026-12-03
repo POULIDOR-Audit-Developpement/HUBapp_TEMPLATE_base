@@ -1,3 +1,13 @@
+## [2.41.0] - 3 décembre 2026
+
+### ⚡ Création d'app en une commande : mode auto = application métier, écran blanc du mode clean corrigé, DS vendored intègre
+- **Écran blanc du mode clean (bug depuis 2.39.1)** : `router.js` gardait une référence à `demoFormRoute` après suppression de son bloc — l'ancre littérale du tableau des routes ne matchait plus depuis l'ajout de `callbackRoute` (route `/callback` SSO). Référence retirée par motif sur `addChildren(`, **échec explicite** si un résidu subsiste ; tests sur le vrai router (`test_init_clean_frontend.py`) + e2e.
+- INITIALISE mode auto = **`business`** (« Application métier ») par défaut au lieu de `tool` ; opt-in `--tool` (auto uniquement). `--force-slug` validé (vide, invalide ou saut de ligne → refus). Message final : URL avec ports quand ils sont connus, sinon « ports alloués par le Hub au make sync-env ». Usage du lanceur racine à jour.
+- Certificat `hub-app.yaml` : `name`/`description` échappés (JSON) — `Gestion : factures`, `[Démo] App`, `App #1` ne produisent plus un YAML invalide ou tronqué. `update_file` tolère un motif absent quand la valeur cible est déjà en place (slug `mon-app` = défauts du gabarit) et nomme le motif manquant sinon.
+- **Design system vendored** : fichiers identiques octet pour octet à `HUBCSS` **0.3.8** (en-têtes SPDX retirés des 3 CSS, sha256 = manifest), test d'intégrité `test_design_system_vendored.py` (sha + liens `index.html` partout ; version réservée au template).
+- INITIALISE mode auto : nom d'application refusé avant toute écriture s'il contient un guillemet double, un antislash ou un saut de ligne (tests backend générés autrement non compilables).
+- Filets : backend **63 passed** (+12), `ACTIONS/PYTHON/tests` **101 passed** (+39) ; labo VM (parc réel, Chromium, flux SSO réel) : app Python rendue et **stylée HUBCSS** (header, contenu, clair/sombre, contre-épreuve), certificat validé par le Hub.
+
 ## [2.40.7] - 3 décembre 2026
 
 ### ⚡ INITIALISE : liste blanche stricte — plus d'option avalée en silence (`--backend rust`)
