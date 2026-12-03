@@ -165,3 +165,36 @@ def test_scaffold_rejects_unknown_option(tmp_path):
     r = _scaffold(tmp, "--tailwind")
     assert r.returncode == 1, f"option avalée:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
     assert "Option inconnue" in r.stdout
+
+
+def test_scaffold_force_slug_backend_rust_rejected(tmp_path):
+    """`--force-slug --backend rust` : `--backend` n'est jamais absorbé comme slug, message orienté."""
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    r = _scaffold(tmp, "--force-slug", "--backend", "rust")
+    assert r.returncode == 1, f"option absorbée:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "--backend" in r.stdout
+    assert "create_app.sh" in r.stdout
+    assert not (tmp / ".env").exists()
+    assert (tmp / "INITIALISE.py").is_file()
+
+
+def test_scaffold_bare_force_slug_backend_rust_never_names_app(tmp_path):
+    """Reproduction reviewer (sans nom d'app) : `--force-slug --backend rust --yes` ne doit
+    jamais livrer une app « rust » (slug --backend) ni s'auto-détruire."""
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    r = subprocess.run(
+        [sys.executable, "INITIALISE.py", "--force-slug", "--backend", "rust", "--yes"],
+        cwd=tmp, capture_output=True, text=True, timeout=180,
+    )
+    assert r.returncode == 1, f"app nommée rust:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "--backend" in r.stdout
+    assert "create_app.sh" in r.stdout
+    assert not (tmp / ".env").exists()
+    assert (tmp / "INITIALISE.py").is_file()
+    data = yaml.safe_load((tmp / "hub-app.yaml").read_text(encoding="utf-8"))
+    assert data["metadata"]["slug"] == "mon-app"
+    assert data["metadata"]["name"] == "Mon Application"

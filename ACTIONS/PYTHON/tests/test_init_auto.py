@@ -154,6 +154,27 @@ class TestParseCliOptionsStrict:
         for accepted in ("-h/--help", "--profile", "--force-slug", "--clean", "--demo"):
             assert accepted in str(ei.value)
 
+    def test_force_slug_backend_rust_rejected(self):
+        """Reproduction reviewer : `--force-slug` ne doit jamais absorber `--backend` comme slug."""
+        with pytest.raises(ValueError) as ei:
+            parse_cli_options(["--force-slug", "--backend", "rust", "--yes"])
+        assert "--backend" in str(ei.value)
+        assert "create_app.sh" in str(ei.value)
+
+    def test_profile_backend_rust_rejected_oriente(self):
+        """`--profile --backend rust` : rejet orienté vers `--backend`, pas « positionnel inattendu »."""
+        with pytest.raises(ValueError) as ei:
+            parse_cli_options(["--profile", "--backend", "rust", "--yes"])
+        assert "--backend" in str(ei.value)
+        assert "create_app.sh" in str(ei.value)
+
+    def test_profile_dash_value_rejected(self):
+        """`--profile`/`--force-slug` n'absorbent jamais une valeur commençant par '-'."""
+        with pytest.raises(ValueError, match="attend un chemin"):
+            parse_cli_options(["--profile", "--help"])
+        with pytest.raises(ValueError, match="attend un slug"):
+            parse_cli_options(["--force-slug", "-h"])
+
 
 class TestCollectAppInfoAuto:
     def test_returns_expected_config(self):

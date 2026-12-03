@@ -192,6 +192,19 @@ def _reject_unexpected_cli_token(arg: str) -> None:
     )
 
 
+def _reject_dash_option_value(option: str, value: str, expected: str) -> None:
+    """La valeur d'une option commençant par '-' est une option, jamais une valeur.
+
+    Sinon `--force-slug --backend rust` absorbe `--backend` comme slug et livre
+    une app nommée « rust » (anti-objectif P0-3).
+    """
+    if not value.startswith("-"):
+        return
+    if value.split("=", 1)[0] in SERVICE_SELECTOR_FLAGS:
+        _reject_unexpected_cli_token(value)
+    raise ValueError(f"L'option {option} attend {expected} (valeur inattendue : {value}).")
+
+
 def parse_cli_options(argv: List[str]) -> dict:
     profile_path = None
     interactive = False
@@ -210,6 +223,7 @@ def parse_cli_options(argv: List[str]) -> dict:
         if arg == "--profile":
             if index + 1 >= len(argv):
                 raise ValueError("L'option --profile attend un chemin de fichier JSON.")
+            _reject_dash_option_value(arg, argv[index + 1], "un chemin de fichier JSON")
             profile_path = Path(argv[index + 1]).expanduser().resolve()
             skip_next = True
             continue
@@ -222,6 +236,7 @@ def parse_cli_options(argv: List[str]) -> dict:
         if arg == "--force-slug":
             if index + 1 >= len(argv):
                 raise ValueError("L'option --force-slug attend un slug.")
+            _reject_dash_option_value(arg, argv[index + 1], "un slug")
             filtered_args.append(arg)
             filtered_args.append(argv[index + 1])
             skip_next = True
