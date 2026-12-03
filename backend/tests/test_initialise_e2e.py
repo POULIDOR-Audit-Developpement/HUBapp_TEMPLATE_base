@@ -147,6 +147,28 @@ def test_scaffold_rejects_invalid_forced_slug(tmp_path):
     assert data["metadata"]["slug"] == "mon-app"
 
 
+def test_scaffold_rejects_app_name_with_forbidden_character(tmp_path):
+    """Nom avec guillemet double (mode auto) : refus sur stdout, exit 1, rien écrit.
+
+    Sinon le nom est injecté tel quel dans le source Python des tests générés :
+    `make test` en SyntaxError dans l'app obtenue, alors que le scaffold dit « succès ».
+    """
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    r = subprocess.run(
+        [sys.executable, "INITIALISE.py", 'Mon "App"', "--yes"],
+        cwd=tmp, capture_output=True, text=True, timeout=180,
+    )
+    assert r.returncode == 1, f"nom accepté:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "nom de l'application" in r.stdout
+    assert "avertissements" not in r.stdout
+    assert "✅ Initialisation terminée" not in r.stdout
+    assert "Traceback" not in r.stderr
+    assert not (tmp / ".env").exists()
+    assert (tmp / "INITIALISE.py").is_file()
+
+
 # --- Identité identique aux défauts du gabarit (slug mon-app) : substitutions sans effet ---
 
 # Fiche « identique aux défauts » du gabarit : slug, nom, description, Hub et ports

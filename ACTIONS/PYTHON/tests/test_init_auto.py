@@ -256,3 +256,28 @@ class TestCollectAppInfoAuto:
         """`--force-slug ""` : valeur refusée, jamais avalée (ne retombe pas sur le slug du nom)."""
         with pytest.raises(ValueError, match="attend un slug non vide"):
             collect_app_info_auto("Mon App", force_slug="")
+
+
+class TestAppNameForbiddenCharacters:
+    """Le nom du mode auto est injecté tel quel dans des littéraux Python des tests
+    backend générés (update_backend_tests_identity) : un guillemet double, un
+    antislash ou un saut de ligne y mettent l'app en SyntaxError (`make test` KO).
+    """
+
+    @pytest.mark.parametrize("name", ['Mon "App"', "Mon \\ App", "Mon\nApp", "Mon\rApp"])
+    def test_app_name_with_quote_backslash_or_newline_rejected(self, name):
+        with pytest.raises(ValueError, match="nom de l'application"):
+            collect_app_info_auto(name)
+        # Même refus au parsing : erreur sur stdout, exit 1, avant toute écriture.
+        with pytest.raises(ValueError, match="nom de l'application"):
+            parse_cli_options([name])
+
+    @pytest.mark.parametrize("name", ["Gestion : factures", "[Démo] App", "App #1", "L'Atelier d'Élodie"])
+    def test_auto_mode_still_accepts_other_names(self, name):
+        """Seuls ces caractères sont refusés : les noms à risque YAML restent admis (certificat échappé)."""
+        assert collect_app_info_auto(name)["APP_NAME"] == name
+
+    def test_interactive_mode_is_not_affected(self):
+        """`--interactive` (nom positionnel ignoré) : pas de refus au parsing."""
+        opts = parse_cli_options(['Mon "App"', "--interactive"])
+        assert opts["interactive"] is True

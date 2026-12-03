@@ -28,7 +28,7 @@ Usage :
     python ACTIONS/PYTHON/INITIALISE.py -h                        # Affiche cet usage
 
 Options (toute autre option est rejetée, jamais ignorée) :
-    "Nom de l'app"           nom de l'application (mode auto, positionnel)
+    "Nom de l'app"           nom de l'application (mode auto, positionnel ; sans " \\ ni saut de ligne)
     fiche.json               fiche client (positionnel, équivalent à --profile)
     --profile <fiche.json>   fiche client (mode profil)
     -y, --yes                confirme sans prompt
@@ -123,6 +123,27 @@ def get_project_root() -> Path:
 def validate_slug(slug: str) -> bool:
     # fullmatch : `$` matcherait avant un saut de ligne final (« foo\n » accepté).
     return bool(re.fullmatch(r'[a-z][a-z0-9-]*[a-z0-9]', slug)) and len(slug) >= 3
+
+
+# Caractères refusés dans le nom d'app du mode auto : le nom est injecté tel
+# quel dans des littéraux Python des tests générés (update_backend_tests_identity).
+APP_NAME_FORBIDDEN_CHARS = ('"', '\\', '\n', '\r')
+
+
+def validate_app_name(name: str) -> None:
+    """Mode auto : le nom d'app devient identité des tests backend générés.
+
+    Injecté tel quel dans des littéraux Python (update_backend_tests_identity),
+    un guillemet double, un antislash ou un saut de ligne y provoque une
+    SyntaxError (`make test` en échec dans l'app générée). Refusé donc à
+    l'entrée, avant toute écriture. Les modes --profile / --interactive ne
+    sont pas concernés.
+    """
+    if any(char in name for char in APP_NAME_FORBIDDEN_CHARS):
+        raise ValueError(
+            "Le nom de l'application ne doit contenir ni guillemet double, ni antislash, "
+            f"ni saut de ligne (reçu : {name!r})"
+        )
 
 
 def validate_port(port_str: str) -> bool:
@@ -268,6 +289,10 @@ def parse_cli_options(argv: List[str]) -> dict:
             filtered_args.append(arg)
             continue
         _reject_unexpected_cli_token(arg)
+
+    # Mode auto : le nom positionnel devient identité du source Python des tests générés.
+    if app_name and not interactive and profile_path is None:
+        validate_app_name(app_name)
 
     # --tool ne modifie que le mode auto : jamais avalé dans les autres modes.
     if tool and (interactive or profile_path is not None or app_name is None):
@@ -544,8 +569,10 @@ def collect_app_info_auto(app_name: str, clean_demo: bool = True, force_slug: st
 
     Type `business` par défaut (certificat Hub `spec.type: business`) ; `tool=True`
     (CLI `--tool`) produit une application outil. Un slug forcé hors contrat Hub
-    est refusé, jamais avalé.
+    est refusé, jamais avalé, de même qu'un nom portant un guillemet double, un
+    antislash ou un saut de ligne (validate_app_name).
     """
+    validate_app_name(app_name)
     print(f"\n{Colors.BOLD}⚡ Mode auto : initialisation de '{app_name}'{Colors.ENDC}\n")
 
     if force_slug is not None:
