@@ -8,6 +8,7 @@ from pathlib import Path
 
 # Ajouter ACTIONS/PYTHON au path pour importer INITIALISE
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import INITIALISE
 from INITIALISE import slugify, detect_host_ip, parse_cli_options, collect_app_info_auto
 
 
@@ -75,6 +76,64 @@ class TestParseCliOptions:
         assert opts["app_name"] is None
         assert opts["interactive"] is False
         assert opts["profile_path"] is None
+
+
+class TestParseCliOptionsStrict:
+    """Liste blanche stricte : aucune option inconnue n'est avalée en silence."""
+
+    @pytest.mark.parametrize("flag", [
+        "--backend", "--be", "-be", "--api", "--frontend", "--fe", "-fe",
+    ])
+    def test_backend_selector_flags_raise_oriented_error(self, flag):
+        """Les sélecteurs de service du générateur v2 sont rejetés avec une orientation."""
+        with pytest.raises(ValueError) as ei:
+            parse_cli_options(["--profile", "/tmp/fake.json", "--yes", flag, "rust"])
+        message = str(ei.value)
+        assert flag in message
+        assert "create_app.sh" in message
+        assert "--backend rust" in message
+        assert "HUBsocle/INITIALISE.py" in message
+
+    def test_backend_flag_never_becomes_app_name(self):
+        """`--backend rust` (sans --profile) ne doit jamais créer une app nommée « rust »."""
+        with pytest.raises(ValueError, match="--backend"):
+            parse_cli_options(["--backend", "rust"])
+
+    def test_backend_flag_equals_form_rejected(self):
+        with pytest.raises(ValueError, match="--backend"):
+            parse_cli_options(["--backend=rust"])
+
+    @pytest.mark.parametrize("flag", ["--tailwind", "-x", "--nonsense"])
+    def test_unknown_option_rejected(self, flag):
+        with pytest.raises(ValueError, match="Option inconnue"):
+            parse_cli_options(["Mon App", flag])
+
+    def test_extra_positional_rejected(self):
+        with pytest.raises(ValueError, match="positionnel"):
+            parse_cli_options(["Mon App", "extra"])
+
+    def test_whitelist_still_accepted(self):
+        """Chemin A inchangé : --profile / -y / --clean / --demo / --force-slug passent."""
+        opts = parse_cli_options([
+            "--profile", "/tmp/fake.json", "-y", "--clean", "--demo", "--force-slug", "mon-slug",
+        ])
+        assert opts["profile_path"] == Path("/tmp/fake.json")
+        assert opts["assume_yes"] is True
+        assert opts["app_name"] is None
+        assert opts["args"] == ["--clean", "--demo", "--force-slug", "mon-slug"]
+
+    def test_main_returns_1_before_any_write_on_backend_flag(self, tmp_path, monkeypatch, capsys):
+        """Le rejet remonte en exit 1 sur stdout, avant tout accès disque."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            sys, "argv",
+            ["INITIALISE.py", "--profile", "/tmp/fake.json", "--yes", "--backend", "rust"],
+        )
+        assert INITIALISE.main() == 1
+        out = capsys.readouterr().out
+        assert "--backend" in out
+        assert "create_app.sh" in out
+        assert list(tmp_path.iterdir()) == []
 
 
 class TestCollectAppInfoAuto:

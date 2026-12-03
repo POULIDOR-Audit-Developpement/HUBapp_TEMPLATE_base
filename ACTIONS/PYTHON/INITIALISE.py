@@ -146,6 +146,36 @@ def slugify(name: str) -> str:
     return slug
 
 
+# Options transmises à main()/collect_app_info (liste blanche stricte : tout
+# autre token est rejeté, jamais avalé en silence).
+FORWARDED_FLAGS = ("--clean", "--demo")
+# Sélecteurs de service du générateur v2 (HUBsocle/INITIALISE.py) : non gérés
+# ici, orientés vers ce générateur plutôt qu'ignorés.
+SERVICE_SELECTOR_FLAGS = ("--backend", "--be", "-be", "--api", "--frontend", "--fe", "-fe")
+
+
+def _reject_unexpected_cli_token(arg: str) -> None:
+    """Lève ValueError pour tout argument hors liste blanche (option ou positionnel surnuméraire)."""
+    name = arg.split("=", 1)[0]
+    if name in SERVICE_SELECTOR_FLAGS:
+        raise ValueError(
+            f"Option '{name}' non gérée par le INITIALISE du template Python (backend Python seul). "
+            f"Pour un backend Rust, utilisez le générateur v2 : "
+            f"bash scripts/create_app.sh <slug> --backend rust (HUBsocle/INITIALISE.py)."
+        )
+    if name.startswith("-"):
+        raise ValueError(
+            f"Option inconnue : {arg}. Options acceptées : "
+            "'Nom de l'application' (positionnel), fiche.json (positionnel), "
+            "--profile <fiche.json>, -y/--yes, --interactive, --force-slug <slug>, "
+            "--clean, --demo."
+        )
+    raise ValueError(
+        f"Argument positionnel inattendu : '{arg}'. "
+        f"Un seul nom d'application (ou une fiche .json) est attendu."
+    )
+
+
 def parse_cli_options(argv: List[str]) -> dict:
     profile_path = None
     interactive = False
@@ -185,7 +215,10 @@ def parse_cli_options(argv: List[str]) -> dict:
         if not arg.startswith('-') and app_name is None and profile_path is None:
             app_name = arg
             continue
-        filtered_args.append(arg)
+        if arg in FORWARDED_FLAGS:
+            filtered_args.append(arg)
+            continue
+        _reject_unexpected_cli_token(arg)
 
     return {
         "args": filtered_args,

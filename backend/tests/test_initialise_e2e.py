@@ -103,3 +103,65 @@ def test_scaffold_demo_keeps_demo_content(tmp_path):
     assert (tmp / "frontend" / "src" / "components" / "ExampleList.jsx").exists()
     data = yaml.safe_load((tmp / "hub-app.yaml").read_text(encoding="utf-8"))
     assert data["metadata"]["slug"] == "exemple-app"
+
+
+# --- Liste blanche stricte : aucune option inconnue avalée en silence ---
+
+# Fiche client minimale valide (champs requis par load_client_profile).
+# Valeurs volontairement ≠ défauts du template (slug mon-app, port 9045) :
+# update_file() signale « Aucun motif trouvé » si les substitutions sont des identités.
+_MINIMAL_PROFILE = {
+    "format_version": "1.0",
+    "app": {"slug": "profil-app", "name": "App Profil", "description": "App de test"},
+    "client": {"name": "POULIDOR Test"},
+    "license": {"quote_number": "TEST-2026-0001", "quote_date": "2026-12-03"},
+    "hub": {"host": "192.0.2.11", "api_port": 8000, "frontend_port": 80},
+    "ports": {"api": 9145, "frontend": 4350},
+    "options": {"clean_demo": True},
+}
+
+
+def test_scaffold_rejects_backend_flag(tmp_path):
+    """`--backend rust` rejeté avant toute écriture : pas d'app Python pour une demande Rust."""
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    r = _scaffold(tmp, "--backend", "rust")
+    assert r.returncode == 1, f"option avalée:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "--backend" in r.stdout
+    assert "create_app.sh" in r.stdout
+    assert "✅ Initialisation terminée" not in r.stdout
+    assert (tmp / "INITIALISE.py").is_file()
+    assert not (tmp / ".env").exists()
+    data = yaml.safe_load((tmp / "hub-app.yaml").read_text(encoding="utf-8"))
+    assert data["metadata"]["slug"] == "mon-app"
+
+
+def test_scaffold_profile_rejects_backend_flag(tmp_path):
+    """Chemin A (profil + --yes) : `--backend rust` rejeté, rien écrit, VERSION intacte."""
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    (tmp / "profile.json").write_text(json.dumps(_MINIMAL_PROFILE), encoding="utf-8")
+    version_before = (tmp / "VERSION").read_text(encoding="utf-8")
+    r = subprocess.run(
+        [sys.executable, "INITIALISE.py", "--profile", "profile.json", "--yes",
+         "--backend", "rust"],
+        cwd=tmp, capture_output=True, text=True, timeout=180,
+    )
+    assert r.returncode == 1, f"option avalée:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "--backend" in r.stdout
+    assert "create_app.sh" in r.stdout
+    assert not (tmp / ".env").exists()
+    assert (tmp / "VERSION").read_text(encoding="utf-8") == version_before
+    assert (tmp / "INITIALISE.py").is_file()
+
+
+def test_scaffold_rejects_unknown_option(tmp_path):
+    """Option inconnue (`--tailwind`) : erreur explicite, pas de scaffold."""
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    r = _scaffold(tmp, "--tailwind")
+    assert r.returncode == 1, f"option avalée:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "Option inconnue" in r.stdout
