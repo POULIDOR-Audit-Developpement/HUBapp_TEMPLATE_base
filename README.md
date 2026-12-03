@@ -108,7 +108,6 @@ Exemple de fiche client : [docs/client-profile.example.json](docs/client-profile
 # Linux / macOS
 bash INITIALISE.sh
 bash INITIALISE.sh --clean
-bash INITIALISE.sh --tailwind
 bash INITIALISE.sh --profile docs/client-profile.example.json
 
 # Windows

@@ -7,7 +7,6 @@
 # ============================================================
 # Usage: ./scripts/init_new_app.sh
 #        ./scripts/init_new_app.sh --clean
-#        ./scripts/init_new_app.sh --tailwind
 # ============================================================
 
 set -e

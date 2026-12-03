@@ -135,6 +135,25 @@ class TestParseCliOptionsStrict:
         assert "create_app.sh" in out
         assert list(tmp_path.iterdir()) == []
 
+    @pytest.mark.parametrize("help_flag", ["--help", "-h"])
+    def test_help_prints_usage_and_exits_0(self, tmp_path, monkeypatch, capsys, help_flag):
+        """`-h`/`--help` affiche l'usage et sort en 0, sans lancer le mode interactif."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "argv", ["INITIALISE.py", help_flag])
+        with pytest.raises(SystemExit) as ei:
+            INITIALISE.main()
+        assert ei.value.code in (0, None)
+        out = capsys.readouterr().out
+        assert "--profile" in out
+        assert "--force-slug" in out
+
+    def test_unknown_option_message_lists_help(self):
+        """Le rejet d'une option inconnue énumère les options acceptées, `-h/--help` compris."""
+        with pytest.raises(ValueError, match="Option inconnue") as ei:
+            parse_cli_options(["Mon App", "--nonsense"])
+        for accepted in ("-h/--help", "--profile", "--force-slug", "--clean", "--demo"):
+            assert accepted in str(ei.value)
+
 
 class TestCollectAppInfoAuto:
     def test_returns_expected_config(self):

@@ -24,6 +24,22 @@ Usage :
     python ACTIONS/PYTHON/INITIALISE.py "Mon App" --demo          # Auto + garder démo
     python ACTIONS/PYTHON/INITIALISE.py --profile client.json --yes  # Non-interactif
                                                                   # (confirme sans prompt)
+    python ACTIONS/PYTHON/INITIALISE.py -h                        # Affiche cet usage
+
+Options (toute autre option est rejetée, jamais ignorée) :
+    "Nom de l'app"           nom de l'application (mode auto, positionnel)
+    fiche.json               fiche client (positionnel, équivalent à --profile)
+    --profile <fiche.json>   fiche client (mode profil)
+    -y, --yes                confirme sans prompt
+    --interactive            mode interactif (type, slug, ports, Hub, licence)
+    --force-slug <slug>      impose le slug (mode auto)
+    --clean                  supprime le contenu de démonstration (défaut)
+    --demo                   conserve le contenu de démonstration
+    -h, --help               affiche cet usage et sort
+
+Backend Rust : ce script ne génère que des apps Python. Pour un backend Rust,
+utilisez le générateur v2 :
+    bash scripts/create_app.sh <slug> --backend rust              (HUBsocle/INITIALISE.py)
 
 Compatible Linux / Windows / macOS.
 """
@@ -168,7 +184,7 @@ def _reject_unexpected_cli_token(arg: str) -> None:
             f"Option inconnue : {arg}. Options acceptées : "
             "'Nom de l'application' (positionnel), fiche.json (positionnel), "
             "--profile <fiche.json>, -y/--yes, --interactive, --force-slug <slug>, "
-            "--clean, --demo."
+            "--clean, --demo, -h/--help."
         )
     raise ValueError(
         f"Argument positionnel inattendu : '{arg}'. "
@@ -188,6 +204,9 @@ def parse_cli_options(argv: List[str]) -> dict:
         if skip_next:
             skip_next = False
             continue
+        if arg in ("-h", "--help"):
+            print(__doc__)
+            sys.exit(0)
         if arg == "--profile":
             if index + 1 >= len(argv):
                 raise ValueError("L'option --profile attend un chemin de fichier JSON.")
