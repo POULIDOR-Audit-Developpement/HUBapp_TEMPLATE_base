@@ -1,3 +1,13 @@
+## [2.40.7] - 3 décembre 2026
+
+### ⚡ INITIALISE : liste blanche stricte — plus d'option avalée en silence (`--backend rust`)
+- **Root cause** (audit templates du 03/12/2026, reproduit en labo VM) : `parse_cli_options` rangeait toute option inconnue dans `args`, que `main()` n'exploitait que pour `--clean`/`--demo`. `python INITIALISE.py --profile f.json --yes --backend rust` produisait donc une app **Python** sans erreur ; sans `--profile`, `rust` devenait le **nom de l'app** (mode auto, type `tool`, exit 0).
+- Options hors liste blanche (`--profile`, `-y/--yes`, `--interactive`, `--force-slug`, `--clean`, `--demo`, `<nom | fiche .json>`) → `✗ …` + exit 1, **avant tout accès disque**. `--backend`/`--be`/`--api`/`--frontend`/`--fe` (et formes `=`) → message orientant vers le générateur Rust : `bash scripts/create_app.sh <slug> --backend rust` (`HUBsocle/INITIALISE.py`). `--profile`/`--force-slug` refusent une valeur commençant par `-` (sinon `--force-slug --backend rust` recréait l'app « rust »).
+- `-h/--help` affiche l'usage (exit 0) — avant : mode interactif. Usage du module complété (`-y`, `--clean`, `--force-slug`, `-h`).
+- Mentions de `--tailwind` (option supprimée par le design HUBCSS) retirées de `README.md` et de `scripts/init_new_app.{sh,bat}`.
+- Filets : backend **51 passed** (+5), `ACTIONS/PYTHON/tests` **62 passed** (+21) ; labo VM (parc réel) : rejet explicite sans effet de bord, chemin A nominal inchangé.
+- Dérivés de version resynchronisés (`frontend/package.json`, `.env.example` étaient restés à 2.40.5) ; badge README (2.40.3) aligné.
+
 ## [2.40.6] - 1 décembre 2026
 
 ### ⚡ Doc skill app-dependencies
