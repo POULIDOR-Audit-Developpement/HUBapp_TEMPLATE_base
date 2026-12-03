@@ -612,20 +612,36 @@ def confirm_settings(config: dict, assume_yes: bool = False) -> bool:
 
 
 def update_file(filepath: Path, replacements: list, description: str) -> bool:
+    """Substitue les valeurs par défaut du gabarit ; tout-ou-rien (rien écrit si un motif manque).
+
+    Un motif introuvable est toléré si le contenu contient déjà la valeur
+    cible (substitution déjà effective — identité identique aux défauts du
+    gabarit, ex. slug mon-app : ancienne == nouvelle valeur). Sinon c'est un
+    motif réellement absent : erreur, sans rien écrire.
+    """
     try:
         if not filepath.exists():
             print(f"  {Colors.YELLOW}⚠ Fichier non trouvé: {filepath.name}{Colors.ENDC}")
             return False
         content = filepath.read_text(encoding='utf-8')
         original_content = content
+        missing = None
         for old, new in replacements:
-            content = content.replace(old, new)
-        if content != original_content:
+            if old in content:
+                content = content.replace(old, new)
+            elif new not in content:
+                missing = old
+                break
+        if missing is not None:
+            print(f"  {Colors.RED}❌ Aucun motif trouvé dans {filepath.name} — rebranding/migration raté{Colors.ENDC}")
+            print(f"  {Colors.RED}   motif absent : {missing!r}{Colors.ENDC}")
+            return False
+        changed = content != original_content
+        if changed:
             filepath.write_text(content, encoding='utf-8')
-            print(f"  {Colors.GREEN}✓ {description}: {filepath.name}{Colors.ENDC}")
-            return True
-        print(f"  {Colors.RED}❌ Aucun motif trouvé dans {filepath.name} — rebranding/migration raté{Colors.ENDC}")
-        return False
+        note = "" if changed else " (déjà aux valeurs cibles)"
+        print(f"  {Colors.GREEN}✓ {description}: {filepath.name}{note}{Colors.ENDC}")
+        return True
     except Exception as e:
         print(f"  {Colors.RED}✗ Erreur {filepath.name}: {e}{Colors.ENDC}")
         return False
@@ -733,13 +749,17 @@ def update_hub_app_manifest(root: Path, config: dict) -> bool:
     GitHub » du Hub, schéma hub.poulidor/v1). Même mécanique que les autres
     fichiers : remplacement des valeurs par défaut du template. Les apps de
     type « tool » déclarent spec.type: tool ; les autres gardent business.
+
+    name/description sont écrits en double quotes (json.dumps, parité avec le
+    générateur v2) : un nom comme « Gestion : factures », « [Démo] App » ou
+    « App #1 » donnerait sinon un YAML invalide ou tronqué, avec exit 0.
     """
     filepath = root / 'hub-app.yaml'
     replacements = [
-        ('name: Mon Application', f'name: {config["APP_NAME"]}'),
+        ('name: Mon Application', f'name: {json.dumps(config["APP_NAME"], ensure_ascii=False)}'),
         ('slug: mon-app', f'slug: {config["APP_SLUG"]}'),
         ("description: Template d'application avec authentification Hub",
-         f"description: {config['APP_DESCRIPTION']}"),
+         f"description: {json.dumps(config['APP_DESCRIPTION'], ensure_ascii=False)}"),
     ]
     if config.get('APP_KIND') == APP_KIND_TOOL:
         replacements.append(('type: business', 'type: tool'))

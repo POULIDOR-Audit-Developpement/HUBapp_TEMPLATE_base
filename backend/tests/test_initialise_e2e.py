@@ -147,6 +147,63 @@ def test_scaffold_rejects_invalid_forced_slug(tmp_path):
     assert data["metadata"]["slug"] == "mon-app"
 
 
+# --- Identité identique aux défauts du gabarit (slug mon-app) : substitutions sans effet ---
+
+# Fiche « identique aux défauts » du gabarit : slug, nom, description, Hub et ports
+# de docker-compose/Dockerfile.frontend sont ceux du template → rien à remplacer.
+_DEFAULTS_PROFILE = {
+    "format_version": "1.0",
+    "app": {"slug": "mon-app", "name": "Mon Application",
+            "description": "Template d'application avec authentification Hub"},
+    "client": {"name": "POULIDOR Test"},
+    "license": {"quote_number": "TEST-2026-0001", "quote_date": "2026-12-03"},
+    "hub": {"host": "192.0.2.11", "api_port": 8000, "frontend_port": 80},
+    "ports": {"api": 9045, "frontend": 4250},
+    "options": {"clean_demo": True},
+}
+
+
+def test_scaffold_accepts_template_default_identity(tmp_path):
+    """Slug `mon-app` + nom « Mon Application » (défauts du gabarit, exemple des docs) : exit 0.
+
+    Régression (revue de branche) : substitutions identiques → « Aucun motif trouvé »
+    dans Dockerfile.frontend → avertissements, exit 1, pas d'auto-suppression.
+    """
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    r = subprocess.run(
+        [sys.executable, "INITIALISE.py", "Mon Application", "--yes", "--force-slug", "mon-app"],
+        cwd=tmp, capture_output=True, text=True, timeout=180,
+    )
+    assert r.returncode == 0, f"scaffold KO:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "Aucun motif trouvé" not in r.stdout
+    assert "avertissements" not in r.stdout
+    assert not (tmp / "INITIALISE.py").exists()
+    data = yaml.safe_load((tmp / "hub-app.yaml").read_text(encoding="utf-8"))
+    assert data["metadata"]["slug"] == "mon-app"
+    assert data["metadata"]["name"] == "Mon Application"
+
+
+def test_scaffold_profile_identical_to_template_defaults(tmp_path):
+    """Fiche client identique aux défauts du gabarit : exit 0, certificat slug `mon-app`."""
+    tmp = tmp_path / "app"
+    tmp.mkdir()
+    _export_template(tmp)
+    (tmp / "profile.json").write_text(json.dumps(_DEFAULTS_PROFILE), encoding="utf-8")
+    r = subprocess.run(
+        [sys.executable, "INITIALISE.py", "--profile", "profile.json", "--yes"],
+        cwd=tmp, capture_output=True, text=True, timeout=180,
+    )
+    assert r.returncode == 0, f"scaffold KO:\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}"
+    assert "Aucun motif trouvé" not in r.stdout
+    assert "avertissements" not in r.stdout
+    assert not (tmp / "INITIALISE.py").exists()
+    data = yaml.safe_load((tmp / "hub-app.yaml").read_text(encoding="utf-8"))
+    assert data["metadata"]["slug"] == "mon-app"
+    assert data["metadata"]["name"] == "Mon Application"
+
+
 def test_scaffold_demo_keeps_demo_content(tmp_path):
     """Mode --demo : scaffold OK, contenu de démonstration conservé."""
     tmp = tmp_path / "app"

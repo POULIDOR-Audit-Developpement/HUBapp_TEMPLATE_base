@@ -6,6 +6,7 @@ INITIALISE.py et hub-app.yaml ne sont pas copiés (même convention que
 test_initialise_clean.py → skip propre en conteneur).
 """
 import importlib.util
+import json
 import re
 import shutil
 from pathlib import Path
@@ -103,6 +104,29 @@ def test_update_hub_app_manifest_tool_kind_maps_type(tmp_path):
     assert mod.update_hub_app_manifest(tmp_path, config) is True
     data = _manifest_dict((tmp_path / "hub-app.yaml").read_text(encoding="utf-8"))
     assert data["spec"]["type"] == "tool"
+    _assert_contract(data)
+
+
+@pytest.mark.parametrize("value", ["Gestion : factures", "[Démo] App", "App #1"])
+def test_update_hub_app_manifest_escapes_name_and_description(tmp_path, value):
+    """Revue : name/description à risque YAML (`: `, `[`, ` #`) sont écrits en double quotes
+    (JSON, parité v2) — `yaml.safe_load` rend les valeurs exactes, jamais tronquées ni invalides."""
+    mod = _init_module()
+    shutil.copy(TEMPLATE_MANIFEST, tmp_path / "hub-app.yaml")
+    description = f"{value} — description"
+    config = {
+        "APP_NAME": value,
+        "APP_SLUG": "exemple-app",
+        "APP_DESCRIPTION": description,
+        "APP_KIND": mod.APP_KIND_CLIENT,
+    }
+    assert mod.update_hub_app_manifest(tmp_path, config) is True
+    raw = (tmp_path / "hub-app.yaml").read_text(encoding="utf-8")
+    data = _manifest_dict(raw)
+    assert data["metadata"]["name"] == value
+    assert data["metadata"]["description"] == description
+    assert f"name: {json.dumps(value, ensure_ascii=False)}" in raw
+    assert f"description: {json.dumps(description, ensure_ascii=False)}" in raw
     _assert_contract(data)
 
 
