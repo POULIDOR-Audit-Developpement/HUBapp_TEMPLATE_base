@@ -77,6 +77,16 @@ class TestParseCliOptions:
         assert opts["interactive"] is False
         assert opts["profile_path"] is None
 
+    def test_parse_tool_flag(self):
+        """`--tool` (mode auto) : opt-in pour une application outil, clé `tool` du parsing."""
+        opts = parse_cli_options(["Mon Outil", "--tool"])
+        assert opts["tool"] is True
+        assert opts["app_name"] == "Mon Outil"
+
+    def test_tool_flag_absent_defaults_to_false(self):
+        opts = parse_cli_options(["Mon App"])
+        assert opts["tool"] is False
+
 
 class TestParseCliOptionsStrict:
     """Liste blanche stricte : aucune option inconnue n'est avalée en silence."""
@@ -146,13 +156,24 @@ class TestParseCliOptionsStrict:
         out = capsys.readouterr().out
         assert "--profile" in out
         assert "--force-slug" in out
+        assert "--tool" in out
 
     def test_unknown_option_message_lists_help(self):
         """Le rejet d'une option inconnue énumère les options acceptées, `-h/--help` compris."""
         with pytest.raises(ValueError, match="Option inconnue") as ei:
             parse_cli_options(["Mon App", "--nonsense"])
-        for accepted in ("-h/--help", "--profile", "--force-slug", "--clean", "--demo"):
+        for accepted in ("-h/--help", "--profile", "--force-slug", "--tool", "--clean", "--demo"):
             assert accepted in str(ei.value)
+
+    @pytest.mark.parametrize("argv", [
+        ["--profile", "/tmp/fake.json", "--tool"],  # --profile (fiche client)
+        ["--interactive", "--tool"],                 # --interactive
+        ["--tool"],                                  # sans nom positionnel
+    ], ids=["profile", "interactive", "sans-nom"])
+    def test_tool_rejected_with_profile_or_interactive(self, argv):
+        """`--tool` hors mode auto (profil, interactif, sans nom d'app) : refus explicite, jamais avalé."""
+        with pytest.raises(ValueError, match="n'est utilisable qu'en mode auto"):
+            parse_cli_options(argv)
 
     def test_force_slug_backend_rust_rejected(self):
         """Reproduction reviewer : `--force-slug` ne doit jamais absorber `--backend` comme slug."""
@@ -187,7 +208,14 @@ class TestCollectAppInfoAuto:
         assert config["HUB_API_PORT"] == "8000"
         assert config["HUB_FRONTEND_PORT"] == "80"
         assert config["CLEAN_DEMO"] is True
+        assert config["APP_KIND"] == "business"
+        assert config["APP_KIND_LABEL"] == "Application métier"
+
+    def test_auto_tool_flag_sets_tool_kind(self):
+        """`tool=True` (CLI `--tool`) : application outil, certificat Hub `spec.type: tool`."""
+        config = collect_app_info_auto("Mon Outil", tool=True)
         assert config["APP_KIND"] == "tool"
+        assert config["APP_KIND_LABEL"] == "Application outil"
 
     def test_demo_mode(self):
         config = collect_app_info_auto("Test App", clean_demo=False)
@@ -201,3 +229,9 @@ class TestCollectAppInfoAuto:
         """--force-slug doit fonctionner même si le nom produit un slug invalide (< 3 car)."""
         config = collect_app_info_auto("AB", force_slug="ab-app")
         assert config["APP_SLUG"] == "ab-app"
+
+    @pytest.mark.parametrize("bad_slug", ["Bad_Slug", "ab", "a_b"])
+    def test_auto_force_slug_invalid_rejected(self, bad_slug):
+        """`--force-slug` hors contrat Hub (majuscule/underscore, moins de 3 car.) : refus, jamais avalé."""
+        with pytest.raises(ValueError, match="Le slug forcé est invalide"):
+            collect_app_info_auto("Mon App", force_slug=bad_slug)

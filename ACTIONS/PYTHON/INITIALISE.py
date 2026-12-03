@@ -18,7 +18,8 @@ Il :
 5. S'auto-supprime (lui-même + ses wrappers `INITIALISE.sh` / `.bat`).
 
 Usage :
-    python ACTIONS/PYTHON/INITIALISE.py "Gestion des Factures"   # Mode auto (défaut)
+    python ACTIONS/PYTHON/INITIALISE.py "Gestion des Factures"   # Mode auto (défaut) : application métier
+    python ACTIONS/PYTHON/INITIALISE.py "Mon Outil" --tool       # Mode auto, application outil (interne)
     python ACTIONS/PYTHON/INITIALISE.py --interactive             # Mode interactif
     python ACTIONS/PYTHON/INITIALISE.py --profile client.json     # Mode profil
     python ACTIONS/PYTHON/INITIALISE.py "Mon App" --demo          # Auto + garder démo
@@ -32,10 +33,15 @@ Options (toute autre option est rejetée, jamais ignorée) :
     --profile <fiche.json>   fiche client (mode profil)
     -y, --yes                confirme sans prompt
     --interactive            mode interactif (type, slug, ports, Hub, licence)
-    --force-slug <slug>      impose le slug (mode auto)
+    --force-slug <slug>      impose le slug (mode auto ; ^[a-z][a-z0-9-]*[a-z0-9]$, 3 car. min)
+    --tool                   application outil au lieu de métier (mode auto uniquement)
     --clean                  supprime le contenu de démonstration (défaut)
     --demo                   conserve le contenu de démonstration
     -h, --help               affiche cet usage et sort
+
+Mode auto (zéro question) : type business par défaut. Le certificat hub-app.yaml
+déclare `spec.type: business` (valide pour le Hub) ; `--tool` produit une application
+outil (`spec.type: tool`). Les ports Frontend/API sont alloués par le Hub au `make sync-env`.
 
 Backend Rust : ce script ne génère que des apps Python. Pour un backend Rust,
 utilisez le générateur v2 :
@@ -55,10 +61,12 @@ from typing import Dict, List
 
 
 APP_KIND_CLIENT = "client"
+APP_KIND_BUSINESS = "business"
 APP_KIND_TOOL = "tool"
 APP_KIND_OTHER = "other"
 APP_KIND_LABELS = {
     APP_KIND_CLIENT: "Application client",
+    APP_KIND_BUSINESS: "Application métier",
     APP_KIND_TOOL: "Application outil",
     APP_KIND_OTHER: "Application autre",
 }
@@ -184,7 +192,7 @@ def _reject_unexpected_cli_token(arg: str) -> None:
             f"Option inconnue : {arg}. Options acceptées : "
             "'Nom de l'application' (positionnel), fiche.json (positionnel), "
             "--profile <fiche.json>, -y/--yes, --interactive, --force-slug <slug>, "
-            "--clean, --demo, -h/--help."
+            "--tool, --clean, --demo, -h/--help."
         )
     raise ValueError(
         f"Argument positionnel inattendu : '{arg}'. "
@@ -210,6 +218,7 @@ def parse_cli_options(argv: List[str]) -> dict:
     interactive = False
     app_name = None
     assume_yes = False
+    tool = False
     filtered_args = []
     skip_next = False
 
@@ -233,6 +242,9 @@ def parse_cli_options(argv: List[str]) -> dict:
         if arg == "--interactive":
             interactive = True
             continue
+        if arg == "--tool":
+            tool = True
+            continue
         if arg == "--force-slug":
             if index + 1 >= len(argv):
                 raise ValueError("L'option --force-slug attend un slug.")
@@ -254,12 +266,17 @@ def parse_cli_options(argv: List[str]) -> dict:
             continue
         _reject_unexpected_cli_token(arg)
 
+    # --tool ne modifie que le mode auto : jamais avalé dans les autres modes.
+    if tool and (interactive or profile_path is not None or app_name is None):
+        raise ValueError("--tool n'est utilisable qu'en mode auto (nom de l'app en argument).")
+
     return {
         "args": filtered_args,
         "profile_path": profile_path,
         "app_name": app_name,
         "interactive": interactive,
         "assume_yes": assume_yes,
+        "tool": tool,
     }
 
 
@@ -427,7 +444,10 @@ def collect_app_info(parsed_options: dict) -> dict:
             if a == '--force-slug' and i + 1 < len(args):
                 force_slug = args[i + 1]
                 break
-        return collect_app_info_auto(app_name, clean_demo=clean_demo, force_slug=force_slug)
+        return collect_app_info_auto(
+            app_name, clean_demo=clean_demo, force_slug=force_slug,
+            tool=parsed_options.get("tool", False),
+        )
 
     # Mode profil (inchangé)
     if profile_path:
@@ -515,19 +535,31 @@ def collect_app_info(parsed_options: dict) -> dict:
     return config
 
 
-def collect_app_info_auto(app_name: str, clean_demo: bool = True, force_slug: str | None = None) -> dict:
-    """Collecte automatique en mode --auto (zéro question)."""
+def collect_app_info_auto(app_name: str, clean_demo: bool = True, force_slug: str | None = None,
+                          tool: bool = False) -> dict:
+    """Collecte automatique en mode --auto (zéro question).
+
+    Type `business` par défaut (certificat Hub `spec.type: business`) ; `tool=True`
+    (CLI `--tool`) produit une application outil. Un slug forcé hors contrat Hub
+    est refusé, jamais avalé.
+    """
     print(f"\n{Colors.BOLD}⚡ Mode auto : initialisation de '{app_name}'{Colors.ENDC}\n")
 
     if force_slug:
+        if not validate_slug(force_slug):
+            raise ValueError(
+                f"Le slug forcé est invalide : {force_slug} "
+                f"(^[a-z][a-z0-9-]*[a-z0-9]$, 3 caractères min)"
+            )
         app_slug = force_slug
     else:
         app_slug = slugify(app_name)
+    app_kind = APP_KIND_TOOL if tool else APP_KIND_BUSINESS
     hub_host = detect_host_ip()
 
     config = {
-        'APP_KIND': APP_KIND_TOOL,
-        'APP_KIND_LABEL': APP_KIND_LABELS[APP_KIND_TOOL],
+        'APP_KIND': app_kind,
+        'APP_KIND_LABEL': APP_KIND_LABELS[app_kind],
         'APP_PROFILE_PATH': '',
         "APP_SLUG": app_slug,
         "APP_NAME": app_name,
@@ -1453,6 +1485,7 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 def create_readme(root: Path, config: dict) -> bool:
     mode_summary = {
+        APP_KIND_BUSINESS: "Initialisée comme application métier (type `business` du certificat Hub).",
         APP_KIND_CLIENT: "Initialisée pour un client final, avec prise en charge d'une fiche client JSON ou d'une saisie assistée.",
         APP_KIND_TOOL: "Initialisée comme outil interne avec configuration guidée.",
         APP_KIND_OTHER: "Initialisée en mode libre avec saisie manuelle complète.",
@@ -2540,7 +2573,11 @@ def main():
         print(f"{Colors.RED}✗ Erreur: docker-compose.yml introuvable depuis {root}{Colors.ENDC}")
         sys.exit(1)
 
-    config = collect_app_info(parsed_options)
+    try:
+        config = collect_app_info(parsed_options)
+    except ValueError as exc:
+        print(f"{Colors.RED}✗ {exc}{Colors.ENDC}")
+        return 1
 
     clean_mode = config.get('CLEAN_DEMO', clean_mode)
 
@@ -2600,13 +2637,10 @@ def main():
      {Colors.CYAN}cat .env{Colors.ENDC}
 
   2. Démarrer l'application :
-     {Colors.CYAN}bash ACTIONS/LINUX/START.sh{Colors.ENDC}    (Linux/macOS)
-     {Colors.CYAN}ACTIONS\\WINDOWS\\START.bat{Colors.ENDC}     (Windows)
+     {Colors.CYAN}make sync-env && make up{Colors.ENDC}
 
   3. Accéder à l'application :
-     • Frontend : {Colors.BLUE}http://localhost:{config['FRONTEND_PORT']}{Colors.ENDC}
-     • API :      {Colors.BLUE}http://localhost:{config['API_PORT']}{Colors.ENDC}
-     • Docs :     {Colors.BLUE}http://localhost:{config['API_PORT']}/docs{Colors.ENDC}
+     • Frontend/API/Docs : ports alloués par le Hub au {Colors.CYAN}make sync-env{Colors.ENDC} (cf. .env : FRONTEND_PORT, API_PORT)
 
   4. Voir toutes les actions disponibles : {Colors.CYAN}ls ACTIONS/LINUX/{Colors.ENDC}
 """)
